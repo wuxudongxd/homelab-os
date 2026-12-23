@@ -64,8 +64,10 @@ type FloorplanPoint struct {
 }
 
 type FloorplanPins struct {
-	Living  FloorplanPoint `json:"living"`
-	Bedroom FloorplanPoint `json:"bedroom"`
+	Living  FloorplanPoint  `json:"living"`
+	Bedroom FloorplanPoint  `json:"bedroom"`
+	Host    *FloorplanPoint `json:"host,omitempty"`
+	Modem   *FloorplanPoint `json:"modem,omitempty"`
 }
 
 type dockerStatSample struct {

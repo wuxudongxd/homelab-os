@@ -66,8 +66,8 @@ func (h statusRoutes) handleFloorplanPins(w http.ResponseWriter, r *http.Request
 		}
 		writeJSON(w, map[string]any{"ok": true, "pins": saved, "isDefault": false})
 	case http.MethodPost:
-		var body FloorplanPins
-		if err := decodeJSONBody(w, r, &body, 4096); err != nil {
+		var rawPins map[string]FloorplanPoint
+		if err := decodeJSONBody(w, r, &rawPins, 4096); err != nil {
 			writeDecodeJSONError(w, err, "bad json")
 			return
 		}
@@ -80,10 +80,44 @@ func (h statusRoutes) handleFloorplanPins(w http.ResponseWriter, r *http.Request
 			}
 			return v
 		}
-		body.Living.X = clamp(body.Living.X, 150, 10500)
-		body.Living.Y = clamp(body.Living.Y, 150, 13050)
-		body.Bedroom.X = clamp(body.Bedroom.X, 150, 10500)
-		body.Bedroom.Y = clamp(body.Bedroom.Y, 150, 13050)
+		clampPt := func(p FloorplanPoint) FloorplanPoint {
+			return FloorplanPoint{
+				X: clamp(p.X, 150, 10500),
+				Y: clamp(p.Y, 150, 13050),
+			}
+		}
+		body := defaultPins
+		a.ops.mu.Lock()
+		if prevRaw, err := os.ReadFile(floorplanPinsFilePath(a.life.cfg.DataDir)); err == nil {
+			var prev FloorplanPins
+			if json.Unmarshal(prevRaw, &prev) == nil && prev.Living.X > 0 && prev.Living.Y > 0 {
+				body = prev
+			}
+		}
+		a.ops.mu.Unlock()
+		if pt, ok := rawPins["living"]; ok {
+			body.Living = clampPt(pt)
+		} else {
+			for k, pt := range rawPins {
+				if k != "bedroom" && k != "host" && k != "modem" && (pt.X > 0 || pt.Y > 0) {
+					body.Living = clampPt(pt)
+					break
+				}
+			}
+		}
+		if pt, ok := rawPins["bedroom"]; ok {
+			body.Bedroom = clampPt(pt)
+		} else if body.Bedroom.X <= 0 || body.Bedroom.Y <= 0 {
+			body.Bedroom = body.Living
+		}
+		if pt, ok := rawPins["host"]; ok && (pt.X > 0 || pt.Y > 0) {
+			clamped := clampPt(pt)
+			body.Host = &clamped
+		}
+		if pt, ok := rawPins["modem"]; ok && (pt.X > 0 || pt.Y > 0) {
+			clamped := clampPt(pt)
+			body.Modem = &clamped
+		}
 		raw, _ := json.MarshalIndent(body, "", "  ")
 		a.ops.mu.Lock()
 		saveErr := atomicWriteFile(floorplanPinsFilePath(a.life.cfg.DataDir), raw, 0o644)

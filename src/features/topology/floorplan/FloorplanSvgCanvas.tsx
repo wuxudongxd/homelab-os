@@ -12,6 +12,8 @@ import { StatusPulseDot } from "../../../components/ui/Primitives";
 import { HardwareGlyph } from "../../../components/HardwareGlyph";
 import { useCompactLayout } from "../../../hooks/useCompactLayout";
 import {
+  HOST_PIN_KEY,
+  MODEM_PIN_KEY,
   computeStageMetrics,
   formatApLabel,
   formatCompactApLabel,
@@ -27,7 +29,6 @@ import {
   type FloorplanStageMetrics,
   type FloorplanViewMode,
   type HeatBand,
-  type NamedPinCoord,
 } from "./floorplanCalc";
 
 function FloorplanRoomsLayer({
@@ -235,40 +236,47 @@ function pinAlignClasses(pctX: number, pctY: number, compact: boolean) {
   return { alignCls, posCls };
 }
 
-function FloorplanStaticHardwarePin({
-  pin,
+function FloorplanDraggableHardwarePin({
+  pinKey,
+  x,
+  y,
+  label,
   kind,
-  fallbackLabel,
   ports,
   metrics,
   compact,
+  onStartDrag,
 }: {
-  pin: NamedPinCoord;
+  pinKey: string;
+  x: number;
+  y: number;
+  label: string;
   kind: "homelab-eq13" | "modem-ont";
-  fallbackLabel: string;
   ports?: EthernetPort[];
   metrics: FloorplanStageMetrics;
   compact: boolean;
+  onStartDrag: (pinKey: string, e: React.PointerEvent<HTMLButtonElement>) => void;
 }) {
-  const pctX = (mmX(pin.x, metrics) / metrics.vbW) * 100;
-  const pctY = (mmY(pin.y, metrics) / metrics.vbH) * 100;
+  const pctX = (mmX(x, metrics) / metrics.vbW) * 100;
+  const pctY = (mmY(y, metrics) / metrics.vbH) * 100;
   const { alignCls, posCls } = pinAlignClasses(pctX, pctY, compact);
-  const label = pin.label || fallbackLabel;
   return (
-    <div
-      title={label}
+    <button
+      type="button"
+      title={tr("拖动微调 {0} 位置", label)}
+      onPointerDown={(e) => onStartDrag(pinKey, e)}
       style={{ left: `${pctX}%`, top: `${pctY}%` }}
-      className="pointer-events-none absolute flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+      className="group absolute flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
     >
-      <div className="drop-shadow-[0_2px_5px_rgba(15,23,42,0.28)]">
+      <span className="flex items-center justify-center drop-shadow-[0_2px_5px_rgba(15,23,42,0.28)] transition-transform group-hover:scale-110">
         <HardwareGlyph kind={kind} size="xs" ports={kind === "homelab-eq13" ? ports : undefined} />
-      </div>
+      </span>
       <span
-        className={`absolute ${alignCls} ${posCls} inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[var(--u5-hairline)] bg-[var(--u5-surface)]/92 px-1.5 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-2)] shadow-xs`}
+        className={`pointer-events-none absolute ${alignCls} ${posCls} inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[var(--u5-hairline)] bg-[var(--u5-surface)]/92 px-1.5 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-2)] shadow-xs`}
       >
         {label}
       </span>
-    </div>
+    </button>
   );
 }
 
@@ -543,6 +551,13 @@ export function FloorplanSvgCanvas({
     onPinsCommit(pinsRef.current);
   };
 
+  const startPinDrag = (pinKey: string, e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    stageRef.current?.setPointerCapture(e.pointerId);
+    setDraggingApId(pinKey);
+  };
+
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (viewMode !== "survey" || draggingApId || capturingAt) return;
     const rect = stageRef.current?.getBoundingClientRect();
@@ -661,23 +676,29 @@ export function FloorplanSvgCanvas({
           })()}
 
           {layout.hostPin && (
-            <FloorplanStaticHardwarePin
-              pin={layout.hostPin}
+            <FloorplanDraggableHardwarePin
+              pinKey={HOST_PIN_KEY}
+              x={(pins[HOST_PIN_KEY] ?? layout.hostPin).x}
+              y={(pins[HOST_PIN_KEY] ?? layout.hostPin).y}
+              label={layout.hostPin.label || "EQ13"}
               kind="homelab-eq13"
-              fallbackLabel="EQ13"
               ports={ports}
               metrics={metrics}
               compact={compact}
+              onStartDrag={startPinDrag}
             />
           )}
 
           {layout.modemPin && (
-            <FloorplanStaticHardwarePin
-              pin={layout.modemPin}
+            <FloorplanDraggableHardwarePin
+              pinKey={MODEM_PIN_KEY}
+              x={(pins[MODEM_PIN_KEY] ?? layout.modemPin).x}
+              y={(pins[MODEM_PIN_KEY] ?? layout.modemPin).y}
+              label={layout.modemPin.label || tr("光猫")}
               kind="modem-ont"
-              fallbackLabel={tr("光猫")}
               metrics={metrics}
               compact={compact}
+              onStartDrag={startPinDrag}
             />
           )}
 
@@ -695,30 +716,14 @@ export function FloorplanSvgCanvas({
                   : "mesh";
             const pctX = (mmX(coord.x, metrics) / metrics.vbW) * 100;
             const pctY = (mmY(coord.y, metrics) / metrics.vbH) * 100;
-            const badgeAlignCls =
-              pctX > 66
-                ? "right-1 translate-x-0"
-                : pctX < 34
-                  ? "left-1 translate-x-0"
-                  : "left-1/2 -translate-x-1/2";
-            const badgePosCls = (compact ? pctY > 76 : pctY > 82)
-              ? "bottom-[calc(50%+18px)]"
-              : "top-[calc(50%+18px)]";
+            const { alignCls: badgeAlignCls, posCls: badgePosCls } = pinAlignClasses(pctX, pctY, compact);
             return (
               <button
                 key={ap.id}
                 type="button"
                 title={tr("拖动微调 {0} 位置", fullLabel)}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  stageRef.current?.setPointerCapture(e.pointerId);
-                  setDraggingApId(ap.id);
-                }}
-                style={{
-                  left: `${pctX}%`,
-                  top: `${pctY}%`,
-                }}
+                onPointerDown={(e) => startPinDrag(ap.id, e)}
+                style={{ left: `${pctX}%`, top: `${pctY}%` }}
                 className="group absolute flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
               >
                 <span className="flex items-center justify-center transition-transform group-hover:scale-110">

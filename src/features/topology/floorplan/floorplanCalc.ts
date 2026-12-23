@@ -58,6 +58,8 @@ export const STORAGE_SURVEY_CLIENT_KEY = "hl-home-fp-survey-client-v1";
 const VALID_WALL_KINDS = new Set<WallKind>(["load-bearing", "exterior", "partition", "glass"]);
 const VALID_ROOM_TINTS = new Set<RoomTint>(["living", "bedroom", "wet", "balcony", "hall"]);
 const LEGACY_PIN_SLOTS = ["living", "bedroom"] as const;
+export const HOST_PIN_KEY = "host";
+export const MODEM_PIN_KEY = "modem";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -376,6 +378,12 @@ export function computeDefaultPinsForLayout(apNodes: ApRadioNode[], layout: Floo
     }
     out[ap.id] = fallbackPinForIndex(idx, apNodes.length, layout);
   });
+  if (layout.hostPin) {
+    out[HOST_PIN_KEY] = clampPinToLayout(layout.hostPin, layout);
+  }
+  if (layout.modemPin) {
+    out[MODEM_PIN_KEY] = clampPinToLayout(layout.modemPin, layout);
+  }
   return out;
 }
 
@@ -399,6 +407,12 @@ export function resolveApPinsForLayout(
       out[ap.id] = clampPinToLayout(picked, layout);
     }
   });
+  for (const auxKey of [HOST_PIN_KEY, MODEM_PIN_KEY] as const) {
+    const picked = localPins[auxKey] || remotePins?.[auxKey] || defaults[auxKey];
+    if (picked) {
+      out[auxKey] = clampPinToLayout(picked, layout);
+    }
+  }
   return out;
 }
 
@@ -413,6 +427,15 @@ export function buildWirePinsPayload(pins: ApCoordsMap, apNodes: ApRadioNode[]):
       payload[legacyKey] = { x: Math.round(coord.x), y: Math.round(coord.y) };
     }
   });
+  if (payload.living && !payload.bedroom) {
+    payload.bedroom = payload.living;
+  }
+  for (const auxKey of [HOST_PIN_KEY, MODEM_PIN_KEY] as const) {
+    const coord = pins[auxKey];
+    if (coord) {
+      payload[auxKey] = { x: Math.round(coord.x), y: Math.round(coord.y) };
+    }
+  }
   return payload;
 }
 

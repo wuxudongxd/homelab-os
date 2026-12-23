@@ -27,6 +27,8 @@ import {
 import { LiveRefresh, pollVisible } from "../engine/visiblePolling";
 import { isWeakWifiRssi } from "../lib/signalTone";
 import {
+  HOST_PIN_KEY,
+  MODEM_PIN_KEY,
   STORAGE_PINS_KEY,
   STORAGE_SURVEY_CLIENT_KEY,
   buildSurveyClientOptions,
@@ -337,9 +339,9 @@ export function HomeFloorplan({
     );
   }
 
-  const isMoved = snap.apNodes.some((ap) => {
-    const cur = resolvedPins[ap.id];
-    const def = defaultPins[ap.id];
+  const isMoved = [...snap.apNodes.map((ap) => ap.id), HOST_PIN_KEY, MODEM_PIN_KEY].some((key) => {
+    const cur = resolvedPins[key];
+    const def = defaultPins[key];
     return Boolean(cur && def && (cur.x !== def.x || cur.y !== def.y));
   });
   const activeSurveys = rf.surveys.filter((s) => !s.stale);
