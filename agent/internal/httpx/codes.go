@@ -44,6 +44,8 @@ const (
 	CodeGuardLost             = "guard_lost"
 	CodeDisarmed              = "disarmed"
 	CodeBedroomAP             = "bedroom_ap"
+	CodeUnsupportedPlatform   = "unsupported_platform"
+	CodeAuthProxyRequired     = "auth_proxy_required"
 )
 
 var canonicalErrorCodes = [...]string{
@@ -87,6 +89,8 @@ var canonicalErrorCodes = [...]string{
 	CodeGuardLost,
 	CodeDisarmed,
 	CodeBedroomAP,
+	CodeUnsupportedPlatform,
+	CodeAuthProxyRequired,
 }
 
 func init() {
@@ -127,6 +131,8 @@ func CodeForStatus(status int) string {
 		return CodePreconditionRequired
 	case http.StatusTooManyRequests:
 		return CodeRateLimited
+	case http.StatusNotImplemented:
+		return CodeUnsupportedPlatform
 	case http.StatusBadGateway:
 		return CodeBadGateway
 	case http.StatusServiceUnavailable:

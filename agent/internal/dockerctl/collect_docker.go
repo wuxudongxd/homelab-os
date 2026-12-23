@@ -7,11 +7,17 @@ import (
 	"sort"
 	"strings"
 
+	"homelab-agent/internal/config"
 	"homelab-agent/internal/model"
 )
 
 // ReadContainers lists all Docker containers and merges cached per-container resource stats.
 func ReadContainers(client *http.Client, stats map[string]StatSample) []model.DockerTelemetry {
+	return ReadContainersForSite(client, stats, nil)
+}
+
+// ReadContainersForSite lists containers, merges stats, and populates Protection from site.json.
+func ReadContainersForSite(client *http.Client, stats map[string]StatSample, site *config.SiteConfig) []model.DockerTelemetry {
 	if client == nil {
 		return nil
 	}
@@ -97,6 +103,7 @@ func ReadContainers(client *http.Client, stats map[string]StatSample) []model.Do
 			CPUPct:     st.CPUPct,
 			MemMB:      st.MemMB,
 			MemLimitMB: st.MemLimitMB,
+			Protection: ProtectionForSite(site, name),
 		})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })

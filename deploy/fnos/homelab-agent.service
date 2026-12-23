@@ -1,0 +1,37 @@
+[Unit]
+Description=HomeLab OS Telemetry & Control Agent (fnOS / Debian Linux)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Default binds loopback only; override HOMELAB_LISTEN in untracked agent.env
+# (e.g. HOMELAB_LISTEN=127.0.0.1:4180,<gateway-bridge-host-ip>:4180).
+Environment=HOMELAB_LISTEN=127.0.0.1:4180
+Environment=TZ=Asia/Shanghai
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=GOMEMLIMIT=160MiB
+Environment=GOGC=50
+Environment=GOMAXPROCS=2
+EnvironmentFile=-/vol1/1000/Docker/HomeLabOS/agent.env
+ExecStart=/usr/local/bin/homelab-agent \
+  -listen ${HOMELAB_LISTEN} \
+  -static /vol1/1000/Docker/HomeLabOS/dist \
+  -data /vol1/1000/Docker/HomeLabOS \
+  -docker-sock /var/run/docker.sock \
+  -mihomo-url http://127.0.0.1:9090
+WorkingDirectory=/vol1/1000/Docker/HomeLabOS
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+
+# Native systemd cgroup v2 resource protection (no conflict with systemd cgroup ownership)
+MemoryHigh=384M
+MemoryMax=512M
+CPUQuota=150%
+CPUWeight=25
+TasksMax=512
+OOMPolicy=kill
+
+[Install]
+WantedBy=multi-user.target

@@ -360,6 +360,40 @@ func findPortForwardRule(existing []portForwardRule, id string) (portForwardRule
 }
 
 func (h gatewayOpsRoutes) handlePortForwardsGet(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		rules := make([]portForwardRule, 0)
+		if p := activeMiWiFiPoller(); p != nil {
+			snap := p.Snapshot()
+			for i, pf := range snap.PortForwards {
+				proto := strings.ToLower(strings.TrimSpace(pf.Proto))
+				if proto == "tcp/udp" || proto == "tcpudp" {
+					proto = "tcp udp"
+				}
+				destPort := strings.TrimSpace(pf.DestPort)
+				if destPort == "" {
+					destPort = pf.SrcPort
+				}
+				rules = append(rules, portForwardRule{
+					ID:       fmt.Sprintf("miwifi_%d", i+1),
+					Name:     pf.Name,
+					Enabled:  true,
+					Proto:    defaultString(proto, "tcp"),
+					Src:      "wan",
+					SrcDport: pf.SrcPort,
+					Dest:     "lan",
+					DestIP:   pf.DestIP,
+					DestPort: destPort,
+					Managed:  false,
+				})
+			}
+		}
+		writeJSON(w, map[string]any{
+			"rules":         rules,
+			"reservedPorts": reservedGatewayPorts,
+			"readOnly":      true,
+		})
+		return
+	}
 	secs, err := h.deps.InventoryUCI(r.Context(), "firewall")
 	if err != nil {
 		writeAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "防火墙配置读取失败")
@@ -401,6 +435,10 @@ func portForwardConfirmTarget(req portForwardReq) string {
 }
 
 func (h gatewayOpsRoutes) handlePortForwardsPost(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeUnsupportedPlatform(w, "主路由端口转发仅支持只读查看，请在主路由器后台修改")
+		return
+	}
 	var req portForwardReq
 	if err := decodeJSONBody(w, r, &req, 8192); err != nil {
 		writeDecodeJSONError(w, err, "请求参数格式错误")

@@ -1,7 +1,9 @@
 package ops
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -49,6 +51,125 @@ func DefaultSnapshotResources(caddyfilePath string) []SnapshotResource {
 		{ID: "network", Label: "网络接口", Path: "/etc/config/network", Secret: true, Required: true},
 		{ID: "wireless", Label: "无线", Path: "/etc/config/wireless", Secret: true},
 		{ID: "caddy", Label: "Caddy 路由", Path: caddyfilePath},
+	}
+}
+
+// FnOSSnapshotResources returns read-only, secret-redacted snapshot targets for fnOS/Linux hosts.
+func FnOSSnapshotResources(dataDir, caddyfilePath, mihomoConfigPath string) []SnapshotResource {
+	out := make([]SnapshotResource, 0, 3)
+	if strings.TrimSpace(dataDir) != "" {
+		out = append(out, SnapshotResource{
+			ID:     "site",
+			Label:  "站点拓扑配置 (site.json)",
+			Path:   filepath.Join(dataDir, "site.json"),
+			Secret: true,
+		})
+	}
+	if p := strings.TrimSpace(caddyfilePath); p != "" {
+		out = append(out, SnapshotResource{
+			ID:     "caddy",
+			Label:  "Gateway Caddy 路由",
+			Path:   p,
+			Secret: true,
+		})
+	}
+	if p := strings.TrimSpace(mihomoConfigPath); p != "" {
+		out = append(out, SnapshotResource{
+			ID:     "mihomo",
+			Label:  "Docker Mihomo 配置",
+			Path:   p,
+			Secret: true,
+		})
+	}
+	return out
+}
+
+// BuildDataDirBackupArchive writes a tar.gz backup of safe HomeLab state files under dataDir
+// into dst, strictly excluding agent.env, auth.json, notify.json, keys, and secret files.
+func BuildDataDirBackupArchive(dst io.Writer, dataDir string, maxBytes int64) error {
+	if strings.TrimSpace(dataDir) == "" {
+		return errors.New("backup data directory not configured")
+	}
+	if maxBytes <= 0 {
+		maxBytes = 32 << 20
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(dst)
+	tw := tar.NewWriter(gz)
+	var written int64
+	added := 0
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !isAllowedBackupStateFile(name) {
+			continue
+		}
+		full := filepath.Join(dataDir, name)
+		info, err := os.Lstat(full)
+		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+			continue
+		}
+		if written+info.Size() > maxBytes {
+			continue
+		}
+		f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			continue
+		}
+		hdr := &tar.Header{
+			Name:    name,
+			Mode:    0o600,
+			Size:    info.Size(),
+			ModTime: info.ModTime(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			_ = f.Close()
+			_ = tw.Close()
+			_ = gz.Close()
+			return err
+		}
+		n, copyErr := io.CopyN(tw, f, info.Size())
+		_ = f.Close()
+		if copyErr != nil {
+			_ = tw.Close()
+			_ = gz.Close()
+			return copyErr
+		}
+		written += n
+		added++
+	}
+	if added == 0 {
+		_ = tw.Close()
+		_ = gz.Close()
+		return errors.New("no state files available for backup")
+	}
+	if err := tw.Close(); err != nil {
+		_ = gz.Close()
+		return err
+	}
+	return gz.Close()
+}
+
+func isAllowedBackupStateFile(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" || strings.HasPrefix(low, ".") ||
+		low == "agent.env" || low == "auth.json" || low == "notify.json" ||
+		strings.HasSuffix(low, ".env") || strings.HasSuffix(low, ".key") ||
+		strings.HasSuffix(low, ".pem") || strings.HasSuffix(low, ".p12") ||
+		strings.HasSuffix(low, ".pfx") || strings.Contains(low, "secret") {
+		return false
+	}
+	switch low {
+	case "site.json", "aliases.json", "client-models.json", "bluetooth-aliases.json",
+		"floorplan-pins.json", "floorplan-config.json", "wan-health.json",
+		"wan-traffic-24h.json", "rate-cache.json", "port-history.json",
+		"radio-history.json", "autopilot.json", "control-devices.json",
+		"usage-cache.json", "speed-history.json", "homelab.db":
+		return true
+	default:
+		return false
 	}
 }
 

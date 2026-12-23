@@ -82,7 +82,11 @@ func (tc *TrafficCollector) pollDeps(a *Agent) traffic.PollDeps {
 	if a != nil && a.sub.autopilot != nil {
 		d.ObservePassiveTraffic = a.sub.autopilot.ObservePassiveTraffic
 	}
-	if tc.direct != nil {
+	site := activeSite()
+	if a != nil {
+		site = a.siteConfig()
+	}
+	if tc.direct != nil && !isFNOSPlatform(site) {
 		d.PollDirectFlows = func(ipToMac map[string]string, tuples map[traffic.DirectFlowKey]struct{}, now time.Time) []traffic.DirectFlowEntry {
 			kt := traffic.MapSet(tuples, func(k traffic.DirectFlowKey) directFlowKey {
 				return directFlowKey{Proto: k.Proto, Zone: k.Zone, Src: k.Src, Sport: k.Sport, Dst: k.Dst, Dport: k.Dport}
@@ -95,7 +99,7 @@ func (tc *TrafficCollector) pollDeps(a *Agent) traffic.PollDeps {
 	return d
 }
 func (tc *TrafficCollector) LatestConntrackSnapshot() *ConntrackSnapshot {
-	if tc.direct != nil {
+	if tc.direct != nil && !isFNOSPlatform(activeSite()) {
 		return tc.direct.LatestConntrackSnapshot()
 	}
 	return &ConntrackSnapshot{}

@@ -46,11 +46,12 @@ func (r Root) dataRel() string {
 func isProtectedSegment(seg string) bool {
 	switch seg {
 	case ".storage", "auth.json", "config.json", "caddyfile", "site.json",
-		"aliases.json", "notify.json", ".env",
+		"aliases.json", "notify.json", ".env", "secrets", ".@#local",
 		"id_rsa", "id_ed25519", "authorized_keys", "known_hosts":
 		return true
 	}
-	if strings.HasPrefix(seg, ".env.") || strings.HasSuffix(seg, ".env") ||
+	if strings.HasPrefix(seg, "@") ||
+		strings.HasPrefix(seg, ".env.") || strings.HasSuffix(seg, ".env") ||
 		strings.HasPrefix(seg, "id_rsa.") ||
 		strings.HasPrefix(seg, "id_ed25519.") ||
 		strings.HasPrefix(seg, "id_ecdsa") {
@@ -77,7 +78,14 @@ func IsProtectedRelPath(root Root, rel string) bool {
 			return true
 		}
 	}
-	if data := root.dataRel(); data != "" && IsSubpath(strings.ToLower(data), strings.ToLower(trimmed)) {
+	lowerTrimmed := strings.ToLower(trimmed)
+	for _, p := range root.ProtectedPaths {
+		cleanProt := strings.ToLower(strings.Trim(filepath.ToSlash(filepath.Clean("/"+strings.ReplaceAll(p, "\\", "/"))), "/"))
+		if cleanProt != "" && IsSubpath(cleanProt, lowerTrimmed) {
+			return true
+		}
+	}
+	if data := root.dataRel(); data != "" && IsSubpath(strings.ToLower(data), lowerTrimmed) {
 		return true
 	}
 	if root.isSystem() {
@@ -118,9 +126,18 @@ func ProtectedEntry(root Root, dir, name string) bool {
 	if IsProtectedRelPath(root, rel) {
 		return true
 	}
-	// Moving or deleting a parent would take the data directory with it.
+	// Moving or deleting a parent would take the data directory or a configured protected path with it.
 	if data := root.dataRel(); data != "" && rel != "/" && IsSubpath(strings.ToLower(rel), "/"+strings.ToLower(data)) {
 		return true
+	}
+	relTrim := strings.TrimPrefix(strings.ToLower(filepath.ToSlash(filepath.Clean(rel))), "/")
+	if relTrim != "" && relTrim != "." {
+		for _, p := range root.ProtectedPaths {
+			cleanProt := strings.ToLower(strings.Trim(filepath.ToSlash(filepath.Clean("/"+strings.ReplaceAll(p, "\\", "/"))), "/"))
+			if cleanProt != "" && IsSubpath(relTrim, cleanProt) {
+				return true
+			}
+		}
 	}
 	if !root.isSystem() {
 		return false
@@ -170,11 +187,15 @@ func DriveWriteRestriction(root Root, base, dir, clean string, mounts map[string
 	if filepath.Join(base, clean) != dir || ProtectedEntry(root, clean, "") {
 		return http.StatusForbidden, "受保护的目录或链接目录，禁止写入"
 	}
-	if root.RequireMount && (!mounts[base] || base != root.MountPoint) {
+	reqMount := root.EffectiveMountPoint()
+	if reqMount == "" {
+		reqMount = base
+	}
+	if root.RequireMount && (!mounts[reqMount] || !IsSubpath(reqMount, base)) {
 		return http.StatusServiceUnavailable, "磁盘未挂载，写入已停止"
 	}
 	for mount := range mounts {
-		if mount != base && IsSubpath(base, mount) && IsSubpath(mount, dir) {
+		if mount != base && mount != reqMount && IsSubpath(base, mount) && IsSubpath(mount, dir) {
 			return http.StatusForbidden, "嵌套挂载点禁止写入"
 		}
 	}

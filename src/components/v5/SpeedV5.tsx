@@ -8,6 +8,7 @@ import {
   IconTrash as Trash2,
 } from "./KubaiIcons";
 import type { NetworkSnapshot } from "../../types/network";
+import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities";
 import { deleteSpeedHistory, type LiveSpeedHistoryItem } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, telemetryStore, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
@@ -35,12 +36,15 @@ export {
 };
 
 const selectSpeedSlice = (s: TelemetryState) => ({
+  platformMode: s.snap.platformMode,
+  capabilities: s.snap.capabilities,
   wanOnline: s.snap.wanOnline,
   proxyGroups: s.snap.proxyGroups,
   usNodes: s.snap.usNodes,
   ispDisplay: s.snap.router.ispDisplay,
   ispName: s.snap.router.ispName,
   wanIp: s.snap.router.wanIp,
+  wanProto: s.snap.router.wanProto,
   publicState: s.snap.router.publicState,
   bufferbloatGrade: s.snap.sqm.bufferbloatGrade,
   has25g: s.snap.ports.some((p) => p.status === "up-2.5g"),
@@ -55,10 +59,16 @@ interface SpeedV5Props {
 
 export function SpeedV5({ snap, mode, modePicker, onRunningChange }: SpeedV5Props) {
   const storeSlice = useTelemetrySlice(selectSpeedSlice, shallowEqual);
+  const dualNode = isDualNodeMode(
+    resolveCapabilities(
+      snap ?? { capabilities: storeSlice.capabilities, platformMode: storeSlice.platformMode },
+    ),
+  );
   const proxyGroups = snap ? snap.proxyGroups : storeSlice.proxyGroups;
   const ispDisplay = snap ? snap.router.ispDisplay : storeSlice.ispDisplay;
   const ispName = snap ? snap.router.ispName : storeSlice.ispName;
   const wanIp = snap ? snap.router.wanIp : storeSlice.wanIp;
+  const wanProto = snap ? snap.router.wanProto : storeSlice.wanProto;
   const publicState = snap ? snap.router.publicState : storeSlice.publicState;
   const bufferbloatGrade = snap ? snap.sqm.bufferbloatGrade : storeSlice.bufferbloatGrade;
   const has25g = snap ? snap.ports.some((p) => p.status === "up-2.5g") : storeSlice.has25g;
@@ -124,7 +134,7 @@ export function SpeedV5({ snap, mode, modePicker, onRunningChange }: SpeedV5Prop
           icon: <Globe size={17} variant="outline" />,
           label: tr("运营商"),
           title: ispDisplay || ispName || tr("公网宽带"),
-          subtitle: wanIp || publicState || "PPPoE",
+          subtitle: wanIp || publicState || (wanProto === "dhcp" ? "DHCP" : "WAN"),
         }
       : mode === "lan"
         ? {
@@ -135,8 +145,8 @@ export function SpeedV5({ snap, mode, modePicker, onRunningChange }: SpeedV5Prop
           }
         : {
             icon: <Globe size={17} variant="outline" />,
-            label: tr("代理链路"),
-            title: tr("Mihomo 代理"),
+            label: dualNode ? tr("NAS 代理") : tr("代理链路"),
+            title: dualNode ? tr("NAS 代理") : tr("Mihomo 代理"),
             subtitle: runner.proxyNodes.length > 0 ? tr("{0} 个可用节点", runner.proxyNodes.length) : tr("代理分流"),
           };
 

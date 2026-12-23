@@ -6,7 +6,11 @@ import (
 	"time"
 
 	"homelab-agent/internal/config"
+	"homelab-agent/internal/platform"
 )
+
+// PlatformCapabilities aliases the canonical 53-field capabilities contract.
+type PlatformCapabilities = platform.PlatformCapabilities
 
 type FanTelemetry struct {
 	Available    bool    `json:"available"`
@@ -47,16 +51,101 @@ type USBSlot struct {
 	State     string `json:"state"`
 }
 
+type BluetoothAdapterTelemetry struct {
+	Present   bool   `json:"present"`
+	HCI       string `json:"hci,omitempty"`
+	VendorID  string `json:"vendorId,omitempty"`
+	ProductID string `json:"productId,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Powered   bool   `json:"powered"`
+}
+
+type WiFiAdapterTelemetry struct {
+	Iface     string   `json:"iface"`
+	Driver    string   `json:"driver,omitempty"`
+	OperState string   `json:"operstate,omitempty"`
+	TempC     *float64 `json:"tempC,omitempty"`
+}
+
+type ThermalSensor struct {
+	ID       string    `json:"id"`
+	Label    string    `json:"label"`
+	Driver   string    `json:"driver"`
+	TempC    float64   `json:"tempC"`
+	MaxC     *float64  `json:"maxC,omitempty"`
+	CritC    *float64  `json:"critC,omitempty"`
+	SubTemps []float64 `json:"subTemps,omitempty"`
+}
+
+type GatewayRouterPort struct {
+	Index        int    `json:"index"`
+	Label        string `json:"label"`
+	Role         string `json:"role"` // "wan" | "lan"
+	MaxSpeedMbps int    `json:"maxSpeedMbps"`
+	SpeedMbps    *int   `json:"speedMbps,omitempty"`
+	LinkUp       bool   `json:"linkUp"`
+	PeerName     string `json:"peerName,omitempty"`
+}
+
+type GatewayRouterTelemetry struct {
+	Provider      string              `json:"provider"`
+	Model         string              `json:"model"`
+	Hardware      string              `json:"hardware,omitempty"`
+	ROMVersion    string              `json:"romVersion,omitempty"`
+	Name          string              `json:"name,omitempty"`
+	Locale        string              `json:"locale,omitempty"`
+	IP            string              `json:"ip"`
+	MAC           string              `json:"mac,omitempty"`
+	WANMAC        string              `json:"wanMac,omitempty"`
+	Online        bool                `json:"online"`
+	Authenticated bool                `json:"authenticated"`
+	AuthState     string              `json:"authState"` // "ok" | "unconfigured" | "auth_failed" | "unreachable"
+	Degraded      bool                `json:"degraded,omitempty"`
+	LastError     string              `json:"lastError,omitempty"`
+	UptimeSec     *int64              `json:"uptimeSec,omitempty"`
+	CPUCores      int                 `json:"cpuCores,omitempty"`
+	CPUHz         string              `json:"cpuHz,omitempty"`
+	CPULoadPct    *float64            `json:"cpuLoadPct,omitempty"`
+	MemUsedPct    *float64            `json:"memUsedPct,omitempty"`
+	MemTotalMB    int                 `json:"memTotalMb,omitempty"`
+	TempC         *float64            `json:"tempC,omitempty"`
+	OnlineClients int                 `json:"onlineClients,omitempty"`
+	TotalClients  int                 `json:"totalClients,omitempty"`
+	WiFiClients   int                 `json:"wifiClients,omitempty"`
+	WiredClients  int                 `json:"wiredClients,omitempty"`
+	WANProto      string              `json:"wanProto,omitempty"`
+	WANIP         string              `json:"wanIp,omitempty"`
+	WANGateway    string              `json:"wanGateway,omitempty"`
+	WANIPv6       string              `json:"wanIpv6,omitempty"`
+	WANUptimeSec  *int64              `json:"wanUptimeSec,omitempty"`
+	WANDownMbps   *float64            `json:"wanDownMbps,omitempty"`
+	WANUpMbps     *float64            `json:"wanUpMbps,omitempty"`
+	WANDownTotalB *uint64             `json:"wanDownTotalBytes,omitempty"`
+	WANUpTotalB   *uint64             `json:"wanUpTotalBytes,omitempty"`
+	IPv6Enabled   bool                `json:"ipv6Enabled"`
+	MLOSupport    bool                `json:"mloSupport,omitempty"`
+	MLOEnabled    bool                `json:"mloEnabled,omitempty"`
+	Ports         []GatewayRouterPort `json:"ports,omitempty"`
+	PortForwards  int                 `json:"portForwards,omitempty"`
+	DMZEnabled    bool                `json:"dmzEnabled,omitempty"`
+	UPnPEnabled   bool                `json:"upnpEnabled,omitempty"`
+	QoSEnabled    bool                `json:"qosEnabled,omitempty"`
+}
+
 type HardwareIOTelemetry struct {
-	USB2Slots     [2]USBSlot        `json:"usb2Slots"`
-	USB3Slots     [2]USBSlot        `json:"usb3Slots"`
-	USBDevices    []USBDevice       `json:"usbDevices"`
-	HDMI          string            `json:"hdmi"`
-	DP            string            `json:"dp"`
-	Console       string            `json:"console"`
-	ConsoleActive *bool             `json:"consoleActive,omitempty"`
-	DiskActiveMBs *float64          `json:"diskActiveMBs,omitempty"`
-	LANPorts      map[string]string `json:"lanPorts,omitempty"`
+	USB2Slots     [2]USBSlot                 `json:"usb2Slots"`
+	USB3Slots     [2]USBSlot                 `json:"usb3Slots"`
+	USBSlots      []USBSlot                  `json:"usbSlots,omitempty"`
+	USBDevices    []USBDevice                `json:"usbDevices"`
+	HDMI          string                     `json:"hdmi"`
+	HDMI2         string                     `json:"hdmi2,omitempty"`
+	DP            string                     `json:"dp"`
+	Console       string                     `json:"console"`
+	ConsoleActive *bool                      `json:"consoleActive,omitempty"`
+	DiskActiveMBs *float64                   `json:"diskActiveMBs,omitempty"`
+	LANPorts      map[string]string          `json:"lanPorts,omitempty"`
+	Bluetooth     *BluetoothAdapterTelemetry `json:"bluetooth,omitempty"`
+	WiFiAdapter   *WiFiAdapterTelemetry      `json:"wifiAdapter,omitempty"`
 }
 
 // Only the current prefix and counts leave the router. Keep earlier assignments
@@ -113,6 +202,8 @@ type TrafficTotals struct {
 
 type SystemTelemetry struct {
 	Host           string               `json:"host"`
+	Model          string               `json:"model,omitempty"`
+	CPUModel       string               `json:"cpuModel,omitempty"`
 	OSVersion      string               `json:"osVersion"`
 	KernelVersion  string               `json:"kernelVersion"`
 	CPUPct         *float64             `json:"cpuPct"`
@@ -124,7 +215,13 @@ type SystemTelemetry struct {
 	CPUPowerW      *float64             `json:"cpuPowerW,omitempty"`
 	Load1          *float64             `json:"load1"`
 	LanIP          string               `json:"lanIp,omitempty"`
+	HostIP         string               `json:"hostIp,omitempty"`
 	WanIP          string               `json:"wanIp"`
+	WanProto       string               `json:"wanProto,omitempty"`
+	WanGateway     string               `json:"wanGateway,omitempty"`
+	ModemLabel     string               `json:"modemLabel,omitempty"`
+	WanDownMbps    *float64             `json:"wanDownMbps,omitempty"`
+	WanUpMbps      *float64             `json:"wanUpMbps,omitempty"`
 	WanAddress     *WANAddressSummary   `json:"wanAddress,omitempty"`
 	WanISP         string               `json:"wanIsp,omitempty"`
 	WanASN         string               `json:"wanAsn,omitempty"`
@@ -136,58 +233,72 @@ type SystemTelemetry struct {
 	FanRPM         *int                 `json:"fanRpm"`
 	Fan            *FanTelemetry        `json:"fan,omitempty"`
 	HardwareIO     *HardwareIOTelemetry `json:"hardwareIo,omitempty"`
+	ThermalSensors []ThermalSensor      `json:"thermalSensors,omitempty"`
 }
 
 type PortTelemetry struct {
-	ID         string   `json:"id"`
-	Status     string   `json:"status"`
-	SpeedMbps  *int     `json:"speedMbps"`
-	Duplex     string   `json:"duplex"`
-	RxMbps     *float64 `json:"rxMbps"`
-	TxMbps     *float64 `json:"txMbps"`
-	CRCErrors  uint64   `json:"crcErrors"`
-	RatesValid bool     `json:"ratesValid"`
+	ID          string   `json:"id"`
+	Label       string   `json:"label,omitempty"`
+	Role        string   `json:"role,omitempty"`
+	ConnectedTo string   `json:"connectedTo,omitempty"`
+	Status      string   `json:"status"`
+	SpeedMbps   *int     `json:"speedMbps"`
+	Duplex      string   `json:"duplex"`
+	RxMbps      *float64 `json:"rxMbps"`
+	TxMbps      *float64 `json:"txMbps"`
+	CRCErrors   uint64   `json:"crcErrors"`
+	RatesValid  bool     `json:"ratesValid"`
 }
 
 type DiskTelemetry struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Model      string   `json:"model"`
-	Mount      string   `json:"mount"`
-	Device     string   `json:"device"`
-	Filesystem string   `json:"filesystem"`
-	Role       string   `json:"role"`
-	UsedGB     float64  `json:"usedGb"`
-	TotalGB    float64  `json:"totalGb"`
-	TempC      float64  `json:"tempC"`
-	ReadMBs    *float64 `json:"readMBs,omitempty"` // nil until measured
-	WriteMBs   *float64 `json:"writeMBs,omitempty"`
-	State      string   `json:"state"`
+	ID           string    `json:"id"`
+	SmartID      string    `json:"smartId,omitempty"`
+	Name         string    `json:"name"`
+	Model        string    `json:"model"`
+	Mount        string    `json:"mount"`
+	Device       string    `json:"device"`
+	PhysicalDev  string    `json:"physicalDev,omitempty"`
+	DriveBus     string    `json:"driveBus,omitempty"` // "nvme" | "sata" | "usb"
+	BackingChain []string  `json:"backingChain,omitempty"`
+	System       bool      `json:"system,omitempty"`
+	Filesystem   string    `json:"filesystem"`
+	Role         string    `json:"role"`
+	UsedGB       float64   `json:"usedGb"`
+	TotalGB      float64   `json:"totalGb"`
+	TempC        float64   `json:"tempC"`
+	SensorTemps  []float64 `json:"sensorTemps,omitempty"`
+	ReadMBs      *float64  `json:"readMBs,omitempty"` // nil until measured
+	WriteMBs     *float64  `json:"writeMBs,omitempty"`
+	State        string    `json:"state"`
 }
 
 type ClientTelemetry struct {
-	MAC           string    `json:"mac"`
-	IP            string    `json:"ip"`
-	Hostname      string    `json:"hostname"`
-	Alias         string    `json:"alias,omitempty"`
-	Model         string    `json:"model,omitempty"`
-	FixedIP       bool      `json:"fixedIp"`
-	Online        bool      `json:"online"`
-	Interface     string    `json:"iface"`
-	Band          string    `json:"band"`
-	SSID          string    `json:"ssid,omitempty"`
-	UplinkNode    string    `json:"uplinkNode"`
-	SignalDbm     int       `json:"signalDbm,omitempty"`
-	SNR           int       `json:"snr,omitempty"`
-	LinkSpeedMbps int       `json:"linkSpeedMbps,omitempty"`
-	RxMbps        float64   `json:"rxMbps"`
-	TxMbps        float64   `json:"txMbps"`
-	TotalRxGB     float64   `json:"totalRxGb"`
-	TotalTxGB     float64   `json:"totalTxGb"`
-	UptimeSec     int64     `json:"uptimeSec"`
-	Conns         int       `json:"conns"`
-	HistoryRx     []float64 `json:"historyRx,omitempty"`
-	HistoryTx     []float64 `json:"historyTx,omitempty"`
+	MAC             string    `json:"mac"`
+	IP              string    `json:"ip"`
+	Hostname        string    `json:"hostname"`
+	Alias           string    `json:"alias,omitempty"`
+	Model           string    `json:"model,omitempty"`
+	FixedIP         bool      `json:"fixedIp"`
+	Online          bool      `json:"online"`
+	Interface       string    `json:"iface"`
+	Band            string    `json:"band"`
+	SSID            string    `json:"ssid,omitempty"`
+	UplinkNode      string    `json:"uplinkNode"`
+	SignalDbm       int       `json:"signalDbm,omitempty"`
+	SNR             int       `json:"snr,omitempty"`
+	LinkSpeedMbps   int       `json:"linkSpeedMbps,omitempty"`
+	RxMbps          float64   `json:"rxMbps"`
+	TxMbps          float64   `json:"txMbps"`
+	TotalRxGB       float64   `json:"totalRxGb"`
+	TotalTxGB       float64   `json:"totalTxGb"`
+	UptimeSec       int64     `json:"uptimeSec"`
+	Conns           int       `json:"conns"`
+	InternetPaused  bool      `json:"internetPaused,omitempty"`
+	FamilyProtected bool      `json:"familyProtected,omitempty"`
+	HAName          string    `json:"haName,omitempty"`
+	HARoom          string    `json:"haRoom,omitempty"`
+	HistoryRx       []float64 `json:"historyRx,omitempty"`
+	HistoryTx       []float64 `json:"historyTx,omitempty"`
 }
 
 type DockerTelemetry struct {
@@ -205,6 +316,7 @@ type DockerTelemetry struct {
 	MemLimitMB float64  `json:"memLimitMb"`
 	Role       string   `json:"role,omitempty"`
 	WebURL     string   `json:"webUrl,omitempty"`
+	Protection string   `json:"protection,omitempty"` // "" | "locked" | "guarded"
 }
 
 type MihomoFlow struct {
@@ -293,12 +405,14 @@ type RadioTelemetry struct {
 	FreqGHz           string  `json:"freqGhz"`
 	WidthMHz          int     `json:"widthMhz,omitempty"`
 	TxPowerDbm        int     `json:"txPowerDbm"`
+	TxPowerMode       string  `json:"txPowerMode,omitempty"`
 	NoiseFloorDbm     int     `json:"noiseFloorDbm"`
 	MaxRateMbps       float64 `json:"maxRateMbps"`
 	CoChannelExternal int     `json:"coChannelExternal"`
 	StrongNeighbors   int     `json:"strongNeighbors"`
 	StrongestDbm      int     `json:"strongestDbm"`
 	ClientsCount      int     `json:"clientsCount"`
+	ScanAvailable     *bool   `json:"scanAvailable,omitempty"`
 }
 
 type APNodeTelemetry struct {
@@ -321,7 +435,10 @@ type APNodeTelemetry struct {
 }
 
 type TelemetrySnapshot struct {
-	ActiveApps *ActiveAppsSummary `json:"activeApps,omitempty"`
+	PlatformMode  string                  `json:"platformMode,omitempty"`
+	Capabilities  *PlatformCapabilities   `json:"capabilities,omitempty"`
+	GatewayRouter *GatewayRouterTelemetry `json:"gatewayRouter,omitempty"`
+	ActiveApps    *ActiveAppsSummary      `json:"activeApps,omitempty"`
 	Traffic24h *TrafficTotals     `json:"traffic24h,omitempty"`
 	WANRates   []RateSample       `json:"wanRates"`
 	WANHours   []WANHour          `json:"wanHours"`

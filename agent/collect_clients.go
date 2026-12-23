@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"homelab-agent/internal/config"
+	"homelab-agent/internal/miwifi"
 	"homelab-agent/internal/store"
 )
 
@@ -45,17 +46,26 @@ func readStaticDHCPMACs() map[string]string {
 }
 
 func (a *Agent) readClients(connsByIP map[string]int) []ClientTelemetry {
+	site := a.siteConfig()
+	if site != nil && site.IsFNOS() {
+		return readClientsFNOS(a, site, connsByIP)
+	}
 	staticMACs := readStaticDHCPMACs()
 	apSnapshot := snapshotAPClients(a)
 
 	byMAC, hasDhcpLease := readDHCPLeases(staticMACs, apSnapshot, connsByIP)
-	neighReachable, neighFailed := mergeIPv4Neighbors(byMAC, staticMACs, apSnapshot, connsByIP, a.siteConfig())
+	neighReachable, neighFailed := mergeIPv4Neighbors(byMAC, staticMACs, apSnapshot, connsByIP, site)
 	bestByIP := selectBestClientsByIP(byMAC, apSnapshot, hasDhcpLease, neighReachable, neighFailed)
 
 	list, nextIPToName, nextIPToMac, nextMacToIPv4 := buildClientsAndIPv4Maps(a, byMAC, bestByIP, apSnapshot, neighReachable)
-	populateRouterLocalIPs(nextIPToName, a.siteConfig().RouterDisplayName())
+	populateRouterLocalIPs(nextIPToName, site.RouterDisplayName())
 	applyIPv6NeighborsAndSwap(a, byMAC, nextIPToName, nextIPToMac, nextMacToIPv4)
 
+	sortClientsTelemetry(list)
+	return list
+}
+
+func sortClientsTelemetry(list []ClientTelemetry) {
 	sort.Slice(list, func(i, j int) bool {
 		if list[i].Online != list[j].Online {
 			return list[i].Online
@@ -65,6 +75,95 @@ func (a *Agent) readClients(connsByIP map[string]int) []ClientTelemetry {
 		}
 		return ipToUint32(list[i].IP) < ipToUint32(list[j].IP)
 	})
+}
+
+func readClientsFNOS(a *Agent, site *config.SiteConfig, connsByIP map[string]int) []ClientTelemetry {
+	syncMiWiFiUIActive(a.uiActive())
+	byMAC := make(map[string]*ClientTelemetry)
+	hasMiWiFi := make(map[string]bool)
+	miwifiOnline := make(map[string]bool)
+
+	if snap, ok := miwifiRuntime.Snapshot(); ok {
+		if len(snap.Radios) > 0 {
+			syncMiWiFiRadiosCache(a, snap)
+		}
+		if len(snap.Clients) > 0 {
+			haLabels := miwifiRuntime.HALabels(site.HAStorageDir())
+			for _, cl := range miwifi.BuildClientTelemetries(snap, site, haLabels) {
+				c := cl
+				c.Conns = connsByIP[c.IP]
+				byMAC[c.MAC] = &c
+				hasMiWiFi[c.MAC] = true
+				miwifiOnline[c.MAC] = c.Online
+			}
+		}
+	}
+
+	neighReachable, neighFailed := mergeIPv4Neighbors(byMAC, nil, nil, connsByIP, site)
+	for mac, wasOnline := range miwifiOnline {
+		if c := byMAC[mac]; c != nil && wasOnline {
+			c.Online = true
+			delete(neighFailed, mac)
+		}
+	}
+	bestByIP := selectBestClientsByIP(byMAC, nil, hasMiWiFi, neighReachable, neighFailed)
+
+	a.clients.mu.Lock()
+	list := make([]ClientTelemetry, 0, len(byMAC))
+	nextIPToName := make(map[string]string, len(byMAC)*2)
+	nextIPToMac := make(map[string]string, len(byMAC)*2)
+	nextMacToIPv4 := make(map[string]string, len(byMAC))
+	for mac, c := range byMAC {
+		if c.IP != "" && bestByIP[c.IP] != "" && bestByIP[c.IP] != mac {
+			continue
+		}
+		c.Model = a.clients.clientModels[mac]
+		if alias, ok := a.clients.aliases[mac]; ok && alias != "" {
+			c.Alias = alias
+		}
+		if c.Band == "wired" && c.SSID == "" {
+			c.SSID = "有线直连 (ETH)"
+		}
+		if apNode, ok := site.APByMAC(mac); ok {
+			if apNode.UplinkNode != "" {
+				c.UplinkNode = apNode.UplinkNode
+			}
+			if apNode.UplinkBand != "" {
+				c.Band = apNode.UplinkBand
+			}
+			if apNode.UplinkSSID != "" {
+				c.SSID = apNode.UplinkSSID
+			}
+		}
+		if c.IP != "" {
+			if c.Alias != "" {
+				nextIPToName[c.IP] = c.Alias
+			} else if c.HAName != "" {
+				nextIPToName[c.IP] = c.HAName
+			} else if c.Hostname != "" {
+				nextIPToName[c.IP] = c.Hostname
+			}
+			nextIPToMac[c.IP] = mac
+			nextMacToIPv4[mac] = c.IP
+		}
+		if sp, ok := a.clients.clientSparklines[store.CanonicalClientKey(mac, c.IP)]; ok {
+			c.HistoryRx = sp.Rx
+			c.HistoryTx = sp.Tx
+		}
+		list = append(list, *c)
+	}
+	a.clients.mu.Unlock()
+
+	if site.GatewayIP != "" && nextIPToName[site.GatewayIP] == "" {
+		nextIPToName[site.GatewayIP] = site.RouterDisplayName()
+	}
+	hostLabel := strings.TrimSpace(site.HostName)
+	if hostLabel == "" {
+		hostLabel = site.GatewayDeviceLabel()
+	}
+	populateRouterLocalIPs(nextIPToName, hostLabel)
+	applyIPv6NeighborsAndSwap(a, byMAC, nextIPToName, nextIPToMac, nextMacToIPv4)
+	sortClientsTelemetry(list)
 	return list
 }
 
@@ -138,7 +237,11 @@ func mergeIPv4Neighbors(
 	neighReachable := make(map[string]bool)
 	neighFailed := make(map[string]bool)
 	neighFailedIP := make(map[string]bool)
-	out, err := cmdOutputTimeout(3*time.Second, "ip", "-4", "neigh", "show", "dev", "br-lan")
+	lanIface := "br-lan"
+	if site != nil {
+		lanIface = site.LANInterfaceName()
+	}
+	out, err := cmdOutputTimeout(3*time.Second, "ip", "-4", "neigh", "show", "dev", lanIface)
 	if err != nil {
 		return neighReachable, neighFailed
 	}
@@ -206,7 +309,7 @@ func mergeIPv4Neighbors(
 			Hostname:   host,
 			FixedIP:    isFixed,
 			Online:     true,
-			Interface:  "br-lan",
+			Interface:  lanIface,
 			Band:       "wired",
 			UplinkNode: "router",
 			Conns:      n.conns,
@@ -381,7 +484,11 @@ func applyIPv6NeighborsAndSwap(
 	byMAC map[string]*ClientTelemetry,
 	nextIPToName, nextIPToMac, nextMacToIPv4 map[string]string,
 ) {
-	n6Out, err := cmdOutputTimeout(3*time.Second, "ip", "-6", "neigh", "show", "dev", "br-lan")
+	lanIface := "br-lan"
+	if site := a.siteConfig(); site != nil {
+		lanIface = site.LANInterfaceName()
+	}
+	n6Out, err := cmdOutputTimeout(3*time.Second, "ip", "-6", "neigh", "show", "dev", lanIface)
 	a.clients.mu.Lock()
 	defer a.clients.mu.Unlock()
 

@@ -5,10 +5,14 @@ import type {
   ActiveAppsSummary,
   EthernetPort,
   FanTelemetry,
+  GatewayRouterTelemetry,
   HardwareIOTelemetry,
   LiveFlow,
   NetworkSnapshot,
+  PlatformCapabilities,
+  PlatformMode,
   StorageDrive,
+  ThermalSensor,
 } from "../../types/network.ts";
 
 export const ACTIVE_APPS_MAX = 8;
@@ -148,6 +152,9 @@ export interface LiveTelemetryPayload {
   mode: "live";
   compact?: boolean;
   timestamp: number;
+  platformMode?: PlatformMode;
+  capabilities?: Partial<PlatformCapabilities>;
+  gatewayRouter?: GatewayRouterTelemetry;
   activeApps?: ActiveAppsSummary;
   wanRates?: NetworkSnapshot["wanRates"];
   traffic24h?: NetworkSnapshot["traffic24h"];
@@ -172,6 +179,8 @@ export interface LiveTelemetryPayload {
   }>;
   system: {
     host: string;
+    model?: string;
+    cpuModel?: string;
     osVersion: string;
     kernelVersion?: string;
     cpuPct?: number;
@@ -184,10 +193,18 @@ export interface LiveTelemetryPayload {
     fan?: FanTelemetry;
     fanRpm?: number;
     hardwareIo?: HardwareIOTelemetry;
+    thermalSensors?: ThermalSensor[];
     load1?: number;
+    lanIp?: string;
+    hostIp?: string;
     wanIp?: string;
+    wanProto?: "dhcp" | "pppoe" | "static";
+    wanGateway?: string;
+    wanDownMbps?: number;
+    wanUpMbps?: number;
     wanAddress?: NetworkSnapshot["router"]["wanAddress"];
     wanIsp?: string;
+    modemLabel?: string;
     wanAsn?: string;
     wanCarrierId?: "telecom" | "unicom" | "mobile" | "other";
     wanOnline?: boolean;
@@ -197,6 +214,10 @@ export interface LiveTelemetryPayload {
   };
   ports: Array<{
     id: string;
+    nicName?: string;
+    label?: string;
+    role?: EthernetPort["role"];
+    connectedTo?: string;
     status: "up-2.5g" | "up-1g" | "down";
     speedMbps: number;
     duplex: string;
@@ -207,15 +228,21 @@ export interface LiveTelemetryPayload {
   }>;
   disks: Array<{
     id?: string;
+    smartId?: string;
     name?: string;
     model?: string;
     mount: string;
     device: string;
+    physicalDev?: string;
+    driveBus?: "nvme" | "sata" | "usb";
+    backingChain?: string[];
+    system?: boolean;
     filesystem?: string;
     role?: string;
     usedGb: number;
     totalGb: number;
-    tempC: number;
+    tempC?: number;
+    sensorTemps?: number[];
     healthPct?: number;
     powerOnHours?: number;
     tbwTb?: number;
@@ -245,6 +272,10 @@ export interface LiveTelemetryPayload {
     totalTxGb?: number;
     uptimeSec?: number;
     conns?: number;
+    internetPaused?: boolean;
+    familyProtected?: boolean;
+    haName?: string;
+    haRoom?: string;
     historyRx?: number[];
     historyTx?: number[];
   }>;
@@ -263,6 +294,7 @@ export interface LiveTelemetryPayload {
     memLimitMb?: number;
     role?: string;
     webUrl?: string;
+    protection?: "" | "locked" | "guarded";
   }>;
   privateDomains?: string[];
   proxyView?: ProxyView;
@@ -553,5 +585,5 @@ export function createLiveBaseSnapshot(): NetworkSnapshot {
 
 // The system shares the NVMe device with the app volume. Count only data volumes.
 export function dataVolumes(storage: StorageDrive[]) {
-  return storage.filter((d) => d.id !== "nvme-overlay" && d.mountPoint !== "/overlay" && d.mountPoint !== "/");
+  return storage.filter((d) => !d.system && d.id !== "nvme-overlay" && d.mountPoint !== "/overlay" && d.mountPoint !== "/");
 }

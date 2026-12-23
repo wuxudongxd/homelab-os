@@ -27,6 +27,8 @@ interface ProxyV5Props {
 const BASE_SNAP = createLiveBaseSnapshot();
 
 const selectProxySlice = (s: TelemetryState) => ({
+  platformMode: s.snap.platformMode,
+  capabilities: s.snap.capabilities,
   mihomo: s.snap.mihomo,
   proxyGroups: s.snap.proxyGroups,
   flows: s.snap.flows,

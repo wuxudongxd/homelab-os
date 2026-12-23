@@ -1,5 +1,12 @@
 import { tr } from "../../i18n/index.ts";
 import { expectObject, httpRaw, isRecord } from "../../lib/http.ts";
+import type {
+  AuthLogoutResponse,
+  AuthMode,
+  AuthSessionInfo,
+  AuthStatus,
+  RadioTelemetry,
+} from "../../types/network.ts";
 import type { LiveTelemetryPayload } from "../telemetryNormalize.ts";
 
 function warnNonAbort(scope: string, err: unknown): void {
@@ -119,6 +126,35 @@ function sanitizeLiveTelemetryPayload(obj: Record<string, unknown>): LiveTelemet
     }
   }
   if (obj.traffic24h !== undefined && !isRecord(obj.traffic24h)) out.traffic24h = undefined;
+  if (obj.platformMode !== undefined && obj.platformMode !== "openwrt" && obj.platformMode !== "fnos-linux") {
+    out.platformMode = undefined;
+  }
+  if (obj.capabilities !== undefined && !isRecord(obj.capabilities)) {
+    out.capabilities = undefined;
+  }
+  if (obj.gatewayRouter !== undefined) {
+    if (isRecord(obj.gatewayRouter) && hasNonEmptyString(obj.gatewayRouter, "ip")) {
+      const gw: Record<string, unknown> = { ...obj.gatewayRouter };
+      if (gw.ports !== undefined) {
+        gw.ports = filterRecords(
+          gw.ports,
+          (p) => typeof p.index === "number" && Number.isFinite(p.index) && hasNonEmptyString(p, "label"),
+        );
+      }
+      out.gatewayRouter = gw;
+    } else {
+      out.gatewayRouter = undefined;
+    }
+  }
+  if (isRecord(obj.system) && obj.system.thermalSensors !== undefined) {
+    out.system = {
+      ...obj.system,
+      thermalSensors: filterRecords(
+        obj.system.thermalSensors,
+        (s) => hasNonEmptyString(s, "id") && typeof s.tempC === "number" && Number.isFinite(s.tempC),
+      ),
+    };
+  }
 
   return out as unknown as LiveTelemetryPayload;
 }
@@ -432,21 +468,7 @@ export async function fetchLiveTrafficAnalytics(
   }
 }
 
-export interface LiveRadioStat {
-  iface: string;
-  ssid: string;
-  band: "5 GHz" | "2.4 GHz";
-  channel: number;
-  freqGhz: string;
-  widthMhz?: number;
-  txPowerDbm: number;
-  noiseFloorDbm: number;
-  maxRateMbps: number;
-  coChannelExternal: number;
-  strongNeighbors: number;
-  strongestDbm: number;
-  clientsCount: number;
-}
+export type LiveRadioStat = RadioTelemetry;
 
 export interface LiveRadioHistoryPoint {
   ts: number;
@@ -534,5 +556,140 @@ export async function fetchLivePortHistory(signal?: AbortSignal): Promise<LivePo
   } catch (err) {
     warnNonAbort("fetchLivePortHistory", err);
     return null;
+  }
+}
+
+function optionalTrimmed(rec: Record<string, unknown>, key: string): string | undefined {
+  const v = rec[key];
+  if (typeof v !== "string") return undefined;
+  const trimmed = v.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseAuthMode(value: unknown): AuthMode {
+  if (value === "authelia" || value === "hybrid" || value === "local") return value;
+  return "local";
+}
+
+/** Parse /api/v1/auth/status JSON payloads across 200, 401, and 403 responses. */
+export function parseAuthSessionInfo(raw: unknown): AuthSessionInfo | null {
+  if (!isRecord(raw)) return null;
+  const hasKnownShape =
+    typeof raw.authenticated === "boolean" || raw.forbidden === true || typeof raw.authMode === "string";
+  if (!hasKnownShape) return null;
+
+  const authMode = parseAuthMode(raw.authMode);
+  const groups = Array.isArray(raw.groups)
+    ? raw.groups
+        .filter((g): g is string => typeof g === "string")
+        .map((g) => g.trim())
+        .filter((g) => g.length > 0)
+    : undefined;
+
+  return {
+    ...(typeof raw.ok === "boolean" ? { ok: raw.ok } : {}),
+    authenticated: raw.authenticated === true,
+    authEnabled: typeof raw.authEnabled === "boolean" ? raw.authEnabled : true,
+    ...(raw.forbidden === true ? { forbidden: true } : {}),
+    authMode,
+    method: typeof raw.method === "string" && raw.method.trim() ? raw.method.trim() : "none",
+    ...(optionalTrimmed(raw, "user") ? { user: optionalTrimmed(raw, "user") } : {}),
+    ...(optionalTrimmed(raw, "displayName") ? { displayName: optionalTrimmed(raw, "displayName") } : {}),
+    ...(optionalTrimmed(raw, "email") ? { email: optionalTrimmed(raw, "email") } : {}),
+    ...(groups && groups.length > 0 ? { groups } : {}),
+    ...(optionalTrimmed(raw, "logoutUrl") ? { logoutUrl: optionalTrimmed(raw, "logoutUrl") } : {}),
+    ...(optionalTrimmed(raw, "loginUrl") ? { loginUrl: optionalTrimmed(raw, "loginUrl") } : {}),
+    ...(optionalTrimmed(raw, "error") ? { error: optionalTrimmed(raw, "error") } : {}),
+    passwordChangeSupported:
+      typeof raw.passwordChangeSupported === "boolean" ? raw.passwordChangeSupported : authMode !== "authelia",
+  };
+}
+
+export interface AuthStatusResult {
+  status: number;
+  state: Exclude<AuthStatus, "checking">;
+  session: AuthSessionInfo | null;
+}
+
+async function safeReadJson(res: Response): Promise<unknown> {
+  try {
+    return await res.json();
+  } catch (err) {
+    warnNonAbort("safeReadJson", err);
+    return null;
+  }
+}
+
+/** Query GET /api/v1/auth/status and decode 200, 401, and 403 group-mismatch payloads. */
+export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatusResult> {
+  try {
+    const res = await httpRaw("/api/v1/auth/status", {
+      cache: "no-store",
+      credentials: "same-origin",
+      ignoreUnauthorized: true,
+      signal,
+    });
+    const raw = await safeReadJson(res);
+    const parsed = parseAuthSessionInfo(raw);
+
+    if (res.ok) {
+      if (!parsed || !isRecord(raw) || typeof raw.authenticated !== "boolean") {
+        return { status: res.status, state: "offline", session: null };
+      }
+      if (parsed.forbidden) {
+        return { status: res.status, state: "forbidden", session: { ...parsed, authenticated: false } };
+      }
+      return {
+        status: res.status,
+        state: parsed.authenticated ? "authenticated" : "locked",
+        session: parsed,
+      };
+    }
+
+    if (res.status === 403) {
+      return {
+        status: 403,
+        state: "forbidden",
+        session: parsed ? { ...parsed, authenticated: false, forbidden: true } : null,
+      };
+    }
+
+    if (res.status === 401) {
+      return {
+        status: 401,
+        state: "locked",
+        session: parsed ? { ...parsed, authenticated: false } : null,
+      };
+    }
+
+    return { status: res.status, state: "offline", session: null };
+  } catch (err) {
+    warnNonAbort("fetchAuthStatus", err);
+    return { status: 0, state: "offline", session: null };
+  }
+}
+
+/** Invoke POST /api/v1/auth/logout and return optional SSO redirectUrl. */
+export async function postAuthLogout(signal?: AbortSignal): Promise<AuthLogoutResponse> {
+  try {
+    const res = await httpRaw("/api/v1/auth/logout", {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      ignoreUnauthorized: true,
+      signal,
+    });
+    const raw = await safeReadJson(res);
+    if (isRecord(raw)) {
+      return {
+        ok: raw.ok === true || res.ok,
+        ...(optionalTrimmed(raw, "redirectUrl") ? { redirectUrl: optionalTrimmed(raw, "redirectUrl") } : {}),
+        ...(optionalTrimmed(raw, "error") ? { error: optionalTrimmed(raw, "error") } : {}),
+      };
+    }
+    return { ok: res.ok };
+  } catch (err) {
+    warnNonAbort("postAuthLogout", err);
+    return { ok: false };
   }
 }

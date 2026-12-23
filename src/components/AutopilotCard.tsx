@@ -122,7 +122,7 @@ export function AutopilotCard({ variant = "default" }: { variant?: "default" | "
       tr("更新车道锁定失败"),
     );
 
-  if (!data) return null;
+  if (!data || !Array.isArray(data.lanes) || data.lanes.length === 0) return null;
 
   const budgetPct = data.totalCapMb > 0 ? Math.min(100, (data.totalMonthlyMb / data.totalCapMb) * 100) : 0;
   const probeSummaryTitle = tr("本月探测 {0} MB / {1} GB ({2}%)，存活 {3}，热测 {4}", data.totalMonthlyMb.toFixed(1), (data.totalCapMb / 1024).toFixed(1), budgetPct.toFixed(1), fmtAgo(data.lastLivenessAt), fmtAgo(data.lastWarmAt));

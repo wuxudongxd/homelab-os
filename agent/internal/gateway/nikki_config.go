@@ -3,13 +3,17 @@ package gateway
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"homelab-agent/internal/config"
 )
 
 func sanitizeNikkiRule(raw string) (string, error) {
@@ -140,6 +144,69 @@ func RenderNikkiRules(origBytes []byte, rules []string, expectedVersion string) 
 	}
 	newContent := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n"
 	return []byte(newContent), nil
+}
+
+// ReadNikkiMixedProxyURLForSite resolves the local Mihomo mixed HTTP proxy URL.
+// On fnOS/Docker deployments it prefers site.Mihomo.MixedProxyURL or Mihomo /configs
+// mixed-port and NEVER invokes OpenWrt uci.
+func ReadNikkiMixedProxyURLForSite(site *config.SiteConfig) (*url.URL, error) {
+	if site != nil {
+		if raw := strings.TrimSpace(site.Mihomo.MixedProxyURL); raw != "" {
+			u, err := url.Parse(raw)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return nil, fmt.Errorf("invalid mihomo mixedProxyUrl: %q", raw)
+			}
+			return u, nil
+		}
+		if site.IsFNOS() {
+			port := queryMihomoMixedPort(site.Mihomo.BaseURL, os.Getenv("MIHOMO_SECRET"))
+			if port < 1 || port > 65535 {
+				port = 7890
+			}
+			return &url.URL{
+				Scheme: "http",
+				Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+			}, nil
+		}
+	}
+	return ReadNikkiMixedProxyURL()
+}
+
+func queryMihomoMixedPort(baseURL, secret string) int {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = "http://127.0.0.1:9090"
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequest(http.MethodGet, base+"/configs", nil)
+	if err != nil {
+		return 7890
+	}
+	if secret != "" {
+		req.Header.Set("Authorization", "Bearer "+secret)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 7890
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return 7890
+	}
+	var cfg struct {
+		MixedPort int `json:"mixed-port"`
+		Port      int `json:"port"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
+		return 7890
+	}
+	if cfg.MixedPort > 0 && cfg.MixedPort <= 65535 {
+		return cfg.MixedPort
+	}
+	if cfg.Port > 0 && cfg.Port <= 65535 {
+		return cfg.Port
+	}
+	return 7890
 }
 
 func ReadNikkiMixedProxyURL() (*url.URL, error) {

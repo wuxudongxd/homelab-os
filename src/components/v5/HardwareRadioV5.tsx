@@ -23,6 +23,8 @@ import {
 import { HardwareThermalSection } from "../../features/hardware/HardwareThermalSection";
 import { HardwareSpecsCard } from "../../features/hardware/HardwareSpecsCard";
 import { HardwareRadioSection } from "../../features/hardware/HardwareRadioSection";
+import { GatewayRouterCard } from "../eq13/GatewayRouterCard";
+import { findEQ13Port } from "../eq13/EQ13Chassis";
 
 export { portDirections };
 
@@ -39,6 +41,10 @@ interface HardwareRadioV5Props {
 const BASE_SNAP = createLiveBaseSnapshot();
 
 const selectHardwareSlice = (s: TelemetryState) => ({
+  platformMode: s.snap.platformMode,
+  capabilities: s.snap.capabilities,
+  gatewayRouter: s.snap.gatewayRouter,
+  sampledAt: s.snap.sampledAt,
   router: s.snap.router,
   ports: s.snap.ports,
   apNodes: s.snap.apNodes,
@@ -79,8 +85,12 @@ export function HardwareRadioV5({
     return () => ctrl.abort();
   }, [subTab]);
 
+  const hostMode = snap.capabilities?.topologyMode === "dual-node";
   const ports: EthernetPort[] = snap.ports.length > 0 ? snap.ports : [];
-  const activePort = ports.find((p) => p.id.toLowerCase() === selectedPortId.toLowerCase()) || ports[0];
+  const activePort =
+    ports.find((p) => p.id.toLowerCase() === selectedPortId.toLowerCase()) ||
+    ports.find((p) => p.status.startsWith("up")) ||
+    ports[0];
 
   const activePortChart = useMemo(() => {
     const s = portSeries.find((item) => item.id.toLowerCase() === (activePort?.id || "eth0").toLowerCase());
@@ -95,8 +105,8 @@ export function HardwareRadioV5({
     const fallbackStart = totalMin >= 120 ? `-${Math.round(totalMin / 60)}h` : `-${Math.max(2, totalMin)}m`;
     const fallbackMid = totalMin >= 120 ? `-${Math.round(totalMin / 120)}h` : `-${Math.max(1, Math.round(totalMin / 2))}m`;
     const labels = [firstLbl || fallbackStart, midLbl || fallbackMid, tr("现在")];
-    return { ...portDirections(activePort.role, rx, tx), labels, hasHistory: true };
-  }, [portSeries, activePort, portStepSec]);
+    return { ...portDirections(activePort.role, rx, tx, hostMode), labels, hasHistory: true };
+  }, [portSeries, activePort, portStepSec, hostMode]);
 
   const nvmeDrive = snap.storage.find((d) => d.interface.toLowerCase().includes("nvme")) || snap.storage[0];
   const fan = snap.router.fan;
@@ -164,6 +174,18 @@ export function HardwareRadioV5({
               compact={compact}
               onSelectPort={setSelectedPortId}
             />
+            {snap.gatewayRouter && (snap.capabilities?.gatewayRouter ?? true) && (
+              <GatewayRouterCard
+                router={snap.gatewayRouter}
+                onSelectUplinkPort={() => {
+                  const uplink =
+                    ports.find((p) => p.role === "UPLINK") ||
+                    findEQ13Port(ports, "LAN2") ||
+                    ports.find((p) => p.status.startsWith("up"));
+                  if (uplink) setSelectedPortId(uplink.id);
+                }}
+              />
+            )}
             <HardwareThermalSection snap={snap} fan={fan} nvmeDrive={nvmeDrive} compact={compact} />
           </div>
         </div>

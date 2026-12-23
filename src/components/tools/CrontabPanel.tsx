@@ -27,7 +27,7 @@ const PRESETS = [
   { label: tr("每周日 04:00"), expr: "0 4 * * 0" },
 ] as const;
 
-export function CrontabPanel() {
+export function CrontabPanel({ writable = true }: { writable?: boolean } = {}) {
   const [jobs, setJobs] = useState<CronJobItem[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [openForm, setOpenForm] = useState(false);
@@ -129,20 +129,23 @@ export function CrontabPanel() {
         <div className="flex items-center gap-2">
           <h3 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">{tr("计划任务")}</h3>
           {jobs && <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("{0} 项", jobs.length)}</span>}
+          {!writable && <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]">{tr("只读")}</span>}
         </div>
         <div className="flex items-center gap-1.5">
-          <Button
-            variant={openForm ? "secondary" : "secondary"}
-            disabled={running !== null}
-            onClick={() => {
-              disarm();
-              setOpenForm((v) => !v);
-              setMsg(null);
-            }}
-          >
-            <Plus size={12} />
-            <span>{openForm ? tr("收起") : tr("新增")}</span>
-          </Button>
+          {writable && (
+            <Button
+              variant={openForm ? "secondary" : "secondary"}
+              disabled={running !== null}
+              onClick={() => {
+                disarm();
+                setOpenForm((v) => !v);
+                setMsg(null);
+              }}
+            >
+              <Plus size={12} />
+              <span>{openForm ? tr("收起") : tr("新增")}</span>
+            </Button>
+          )}
           <IconButton aria-label={tr("刷新计划任务")} disabled={loading || running !== null} onClick={() => void load()}>
             <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
           </IconButton>
@@ -160,7 +163,7 @@ export function CrontabPanel() {
         </div>
       )}
 
-      {openForm && (
+      {writable && openForm && (
         <div className="space-y-2.5 bg-[var(--u5-subtle)]/40 p-4 ui-hairline-b">
           <div className="flex flex-wrap gap-1.5">
             {PRESETS.map((p) => (
@@ -260,7 +263,7 @@ export function CrontabPanel() {
                   </summary>
                 </details>
               </div>
-              {!job.system && (
+              {writable && !job.system && (
                 <div className="flex shrink-0 items-center gap-2">
                   {armed === `toggle:${job.id}` ? (
                     <Button

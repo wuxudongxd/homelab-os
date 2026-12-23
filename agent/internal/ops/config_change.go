@@ -20,6 +20,7 @@ import (
 // ConfigHooks supplies router/guardian/UCI hooks so tests can inject doubles without globals.
 type ConfigHooks struct {
 	InstalledRouter func() bool
+	IsFNOS          func() bool
 	StoreFactory    func() *safeops.Store
 	GuardianAlive   func() bool
 	GuardianReload  func(context.Context, safeops.Service, bool) error
@@ -226,6 +227,10 @@ func RegisterRecoveryRoutes(mux *http.ServeMux, hooksFn func() ConfigHooks) {
 }
 
 func HandleRecoveryGet(w http.ResponseWriter, _ *http.Request, h ConfigHooks) {
+	if h.IsFNOS != nil && h.IsFNOS() {
+		httpx.WriteJSON(w, map[string]any{"pending": false, "supported": false})
+		return
+	}
 	if h.InstalledRouter == nil || !h.InstalledRouter() {
 		httpx.WriteAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "仅限网关")
 		return
@@ -252,6 +257,10 @@ func HandleRecoveryGet(w http.ResponseWriter, _ *http.Request, h ConfigHooks) {
 }
 
 func HandleRecoveryPost(w http.ResponseWriter, r *http.Request, h ConfigHooks) {
+	if h.IsFNOS != nil && h.IsFNOS() {
+		httpx.WriteAPIError(w, http.StatusNotImplemented, httpx.CodeUnsupportedPlatform, "当前平台不支持网关恢复回滚")
+		return
+	}
 	if h.InstalledRouter == nil || !h.InstalledRouter() {
 		httpx.WriteAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "仅限网关")
 		return
@@ -353,7 +362,8 @@ func NetworkChangesMiddleware(next http.Handler, hooksFn func() ConfigHooks) htt
 				httpx.WriteAPIError(w, http.StatusConflict, httpx.CodeConflict, "网络配置正在变更")
 				return
 			}
-			if h.InstalledRouter != nil && h.InstalledRouter() && safeops.Installed(nil).HasPending() {
+			isFNOS := h.IsFNOS != nil && h.IsFNOS()
+			if !isFNOS && h.InstalledRouter != nil && h.InstalledRouter() && safeops.Installed(nil).HasPending() {
 				httpx.WriteAPIError(w, http.StatusConflict, httpx.CodeConflict, "请先处理待确认的网络变更")
 				return
 			}

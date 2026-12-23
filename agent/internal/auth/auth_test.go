@@ -814,3 +814,205 @@ func TestTailscaleWhitelistAndSplitSessionTTL(t *testing.T) {
 		t.Fatalf("new auth.json fields were not preserved: %+v", afterCfg)
 	}
 }
+
+func TestAutheliaSSOFailClosedAndRoutes(t *testing.T) {
+	// No auth.json created at all; onAuthMissing must NEVER fire in authelia mode.
+	dir := t.TempDir()
+	mgr := NewManager(dir)
+	authMissingCalled := false
+	mgr.SetOnAuthMissing(func(string) { authMissingCalled = true })
+
+	site := &config.SiteConfig{
+		PlatformMode:    "fnos-linux",
+		LANSubnet:       "192.0.2.0/24",
+		AllowedHosts:    []string{"homelab.example"},
+		SpeedHosts:      []string{"speed.example"},
+		TrustedProxyIPs: []string{"198.51.100.2/32"},
+		Auth: config.AuthSiteConfig{
+			Mode:              "authelia",
+			AutheliaLogoutURL: "https://auth.example/logout",
+			RequiredGroups:    []string{"admins"},
+			ProxySecretEnv:    "TEST_AUTHELIA_PROXY_SECRET",
+		},
+	}
+	site.Normalize()
+	httpx.SetTrustedProxyMatcher(site.IsTrustedProxyIP)
+	t.Cleanup(func() { httpx.SetTrustedProxyMatcher(nil) })
+
+	var audited []string
+	deps := Deps{
+		SiteConfig: func() *config.SiteConfig { return site },
+		RecordAudit: func(category, level, summary string, fields map[string]string) {
+			audited = append(audited, summary+":"+fields["user"])
+		},
+	}
+
+	mux := http.NewServeMux()
+	mgr.RegisterRoutes(mux, deps)
+	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/v1/protected", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, map[string]any{"ok": true, "secret": "nas-data"})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("SPA"))
+	})
+	h := mgr.Middleware(mux, deps)
+
+	// 1. Missing HOMELAB_PROXY_SECRET -> fail-closed HTTP 503 on both Middleware and HandleStatus.
+	t.Setenv("TEST_AUTHELIA_PROXY_SECRET", "")
+	for _, path := range []string{"/api/v1/protected", "/api/v1/auth/status", "/"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "198.51.100.2:41234"
+		req.Host = "homelab.example"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("missing secret on %s: got %d, want 503 (%s)", path, rec.Code, rec.Body.String())
+		}
+	}
+	// /api/v1/health stays accessible for systemd healthchecks even when secret is missing.
+	reqHealth := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	reqHealth.RemoteAddr = "127.0.0.1:41234"
+	recHealth := httptest.NewRecorder()
+	h.ServeHTTP(recHealth, reqHealth)
+	if recHealth.Code != http.StatusOK {
+		t.Fatalf("/api/v1/health got %d, want 200", recHealth.Code)
+	}
+
+	// Set valid 32-byte hex proxy secret.
+	secretHex := strings.Repeat("ab", 32)
+	t.Setenv("TEST_AUTHELIA_PROXY_SECRET", secretHex)
+
+	makeSSO := func(method, path, host, peer, secret, user, name, email, groups string) *http.Request {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr = peer
+		req.Host = host
+		req.Header.Set("X-Forwarded-For", "192.0.2.50")
+		req.Header.Set("X-Forwarded-Proto", "https")
+		if secret != "" {
+			req.Header.Set(ProxyHeaderName, secret)
+		}
+		if user != "" {
+			req.Header.Set(HeaderRemoteUser, user)
+		}
+		if name != "" {
+			req.Header.Set(HeaderRemoteName, name)
+		}
+		if email != "" {
+			req.Header.Set(HeaderRemoteEmail, email)
+		}
+		if groups != "" {
+			req.Header.Set(HeaderRemoteGroups, groups)
+		}
+		return req
+	}
+
+	// 2. Valid trusted proxy + X-HL-Proxy + Remote-User + admins group -> 200 on status, API, and static SPA.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, makeSSO(http.MethodGet, "/api/v1/auth/status", "homelab.example", "198.51.100.2:41234", secretHex, "alice", "Alice Admin", "alice@example", "users, admins"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid auth/status got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var st map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st["authenticated"] != true || st["authMode"] != "authelia" || st["method"] != "authelia" ||
+		st["user"] != "alice" || st["displayName"] != "Alice Admin" || st["email"] != "alice@example" ||
+		st["logoutUrl"] != "https://auth.example/logout" || st["passwordChangeSupported"] != false {
+		t.Fatalf("unexpected auth/status payload: %+v", st)
+	}
+	recAPI := httptest.NewRecorder()
+	h.ServeHTTP(recAPI, makeSSO(http.MethodGet, "/api/v1/protected", "homelab.example", "198.51.100.2:41234", secretHex, "alice", "Alice Admin", "alice@example", "admins"))
+	if recAPI.Code != http.StatusOK {
+		t.Fatalf("valid protected API got %d (%s)", recAPI.Code, recAPI.Body.String())
+	}
+
+	// 3. Untrusted peer or bad X-HL-Proxy -> 401 on protected API AND static SPA; 200 authenticated:false on status.
+	for _, tc := range []struct {
+		name, peer, sec, user string
+	}{
+		{"untrusted peer", "198.51.100.9:51234", secretHex, "alice"},
+		{"wrong secret", "198.51.100.2:41234", strings.Repeat("cd", 32), "alice"},
+		{"missing secret header", "127.0.0.1:41234", "", "alice"},
+		{"missing Remote-User", "198.51.100.2:41234", secretHex, ""},
+	} {
+		for _, p := range []string{"/api/v1/protected", "/"} {
+			r := httptest.NewRecorder()
+			h.ServeHTTP(r, makeSSO(http.MethodGet, p, "homelab.example", tc.peer, tc.sec, tc.user, "", "", "admins"))
+			if r.Code != http.StatusUnauthorized {
+				t.Fatalf("%s on %s: got %d, want 401 (%s)", tc.name, p, r.Code, r.Body.String())
+			}
+		}
+	}
+
+	// 4. IsSpeedHost MUST NOT bypass Authelia check!
+	recSpeed := httptest.NewRecorder()
+	h.ServeHTTP(recSpeed, makeSSO(http.MethodGet, "/api/v1/protected", "speed.example", "198.51.100.2:41234", "", "", "", "", ""))
+	if recSpeed.Code != http.StatusUnauthorized {
+		t.Fatalf("IsSpeedHost bypass in authelia mode: got %d, want 401", recSpeed.Code)
+	}
+
+	// 5. Valid X-HL-Proxy + Remote-User failing requiredGroups:
+	//    - GET/HEAD on static SPA ("/") returns 200 so React mounts and displays <SsoForbiddenGate />.
+	//    - /api/v1/auth/status, /api/v1/protected, and non-GET/HEAD "/" return 403 JSON with forbidden=true.
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rSPA := httptest.NewRecorder()
+		h.ServeHTTP(rSPA, makeSSO(method, "/", "homelab.example", "198.51.100.2:41234", secretHex, "bob", "Bob Guest", "bob@example", "guests"))
+		if rSPA.Code != http.StatusOK {
+			t.Fatalf("group mismatch %s /: got %d, want 200 so SPA mounts SsoForbiddenGate", method, rSPA.Code)
+		}
+	}
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodGet, "/api/v1/auth/status"},
+		{http.MethodGet, "/api/v1/protected"},
+		{http.MethodPost, "/"},
+	} {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, makeSSO(tc.method, tc.path, "homelab.example", "198.51.100.2:41234", secretHex, "bob", "Bob Guest", "bob@example", "guests"))
+		if r.Code != http.StatusForbidden {
+			t.Fatalf("group mismatch on %s %s: got %d, want 403 (%s)", tc.method, tc.path, r.Code, r.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(r.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["ok"] != false || body["authenticated"] != false || body["forbidden"] != true ||
+			body["authMode"] != "authelia" || body["user"] != "bob" || body["displayName"] != "Bob Guest" ||
+			body["logoutUrl"] != "https://auth.example/logout" {
+			t.Fatalf("unexpected 403 group-mismatch payload on %s %s: %+v", tc.method, tc.path, body)
+		}
+	}
+
+	// 6. Login & Password return 403; Logout returns 200 with redirectUrl and records audit (zero auth.json touched).
+	for _, p := range []string{"/api/v1/auth/login", "/api/v1/auth/password"} {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, makeSSO(http.MethodPost, p, "homelab.example", "198.51.100.2:41234", secretHex, "alice", "Alice", "", "admins"))
+		if r.Code != http.StatusForbidden {
+			t.Fatalf("POST %s in authelia mode: got %d, want 403", p, r.Code)
+		}
+	}
+	recLogout := httptest.NewRecorder()
+	h.ServeHTTP(recLogout, makeSSO(http.MethodPost, "/api/v1/auth/logout", "homelab.example", "198.51.100.2:41234", secretHex, "alice", "Alice", "", "admins"))
+	if recLogout.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/auth/logout got %d (%s)", recLogout.Code, recLogout.Body.String())
+	}
+	var lo map[string]any
+	if err := json.Unmarshal(recLogout.Body.Bytes(), &lo); err != nil {
+		t.Fatal(err)
+	}
+	if lo["ok"] != true || lo["redirectUrl"] != "https://auth.example/logout" {
+		t.Fatalf("unexpected logout payload: %+v", lo)
+	}
+	if len(audited) != 1 || audited[0] != "Authelia 会话登出:alice" {
+		t.Fatalf("expected authelia logout audit, got %v", audited)
+	}
+	if authMissingCalled {
+		t.Fatal("authelia mode must NEVER invoke onAuthMissing or require auth.json")
+	}
+}

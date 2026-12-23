@@ -1,5 +1,13 @@
 // Flat semantic container logos (zero gradients)
 
+function LogoBox({ size, bg, children }: { size: number; bg: string; children: React.ReactNode }) {
+  return (
+    <div style={{ width: size, height: size }} className={`flex shrink-0 items-center justify-center rounded-[var(--u5-r-ctrl)] ${bg}`}>
+      {children}
+    </div>
+  );
+}
+
 /**
  * Automatic crisp vector brand logos for Homelab Docker containers.
  * Matches by container name or image string (works for both mock and live Docker API).
@@ -232,8 +240,61 @@ export function ContainerLogo({
     );
   }
 
-  // Mihomo / Clash / Nikki
-  if (key.includes("mihomo") || key.includes("clash") || key.includes("nikki")) {
+  // Authelia — flat cobalt identity shield + keyhole
+  if (key.includes("authelia")) {
+    return (
+      <LogoBox size={size} bg="bg-[#1D4ED8]">
+        <svg width={size * 0.6} height={size * 0.6} viewBox="0 0 32 32" fill="none" aria-label="Authelia">
+          <path d="M16 4.5L26 9V16.8C26 22.3 21.7 26.2 16 28C10.3 26.2 6 22.3 6 16.8V9L16 4.5Z" fill="#FFFFFF" fillOpacity="0.18" stroke="#FFFFFF" strokeWidth="2" strokeLinejoin="round" />
+          <circle cx="16" cy="14.2" r="2.6" fill="#FFFFFF" />
+          <path d="M12.2 21.5C12.8 19.3 14.3 18.2 16 18.2C17.7 18.2 19.2 19.3 19.8 21.5" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      </LogoBox>
+    );
+  }
+
+  // qBittorrent — clean dual-letter torrent badge
+  if (key.includes("qbittorrent") || key.includes("qbit")) {
+    return (
+      <LogoBox size={size} bg="bg-[#2563EB]">
+        <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 32 32" fill="none" aria-label="qBittorrent">
+          <circle cx="11.5" cy="16" r="4.5" stroke="#FFFFFF" strokeWidth="2.3" />
+          <path d="M16 11.5V24.5" stroke="#FFFFFF" strokeWidth="2.3" strokeLinecap="round" />
+          <circle cx="21.5" cy="16" r="4.5" stroke="#93C5FD" strokeWidth="2.3" />
+          <path d="M17 7.5V20.5" stroke="#93C5FD" strokeWidth="2.3" strokeLinecap="round" />
+        </svg>
+      </LogoBox>
+    );
+  }
+
+  // Komga / Calibre — flat library book mark
+  if (key.includes("komga") || key.includes("calibre")) {
+    return (
+      <LogoBox size={size} bg="bg-[#0F766E]">
+        <svg width={size * 0.6} height={size * 0.6} viewBox="0 0 32 32" fill="none" aria-label="Library">
+          <path d="M7 8.5C7 7.4 7.9 6.5 9 6.5H15.5V24.5H9C7.9 24.5 7 23.6 7 22.5V8.5Z" fill="#FFFFFF" fillOpacity="0.22" stroke="#FFFFFF" strokeWidth="1.9" strokeLinejoin="round" />
+          <path d="M25 8.5C25 7.4 24.1 6.5 23 6.5H16.5V24.5H23C24.1 24.5 25 23.6 25 22.5V8.5Z" fill="#FFFFFF" fillOpacity="0.14" stroke="#FFFFFF" strokeWidth="1.9" strokeLinejoin="round" />
+        </svg>
+      </LogoBox>
+    );
+  }
+
+  // Homepage / Beszel — clean dashboard tiles / telemetry pulse
+  if (key.includes("homepage") || key.includes("beszel")) {
+    return (
+      <LogoBox size={size} bg="bg-[#334155]">
+        <svg width={size * 0.58} height={size * 0.58} viewBox="0 0 32 32" fill="none" aria-label="Dashboard">
+          <rect x="6" y="6" width="8.5" height="8.5" rx="2" fill="#38BDF8" />
+          <rect x="17.5" y="6" width="8.5" height="8.5" rx="2" fill="#FFFFFF" fillOpacity="0.85" />
+          <rect x="6" y="17.5" width="8.5" height="8.5" rx="2" fill="#FFFFFF" fillOpacity="0.6" />
+          <rect x="17.5" y="17.5" width="8.5" height="8.5" rx="2" fill="#10B981" />
+        </svg>
+      </LogoBox>
+    );
+  }
+
+  // Mihomo / MetaCubeXD / Clash / Nikki
+  if (key.includes("mihomo") || key.includes("metacubexd") || key.includes("clash") || key.includes("nikki")) {
     return (
       <div
         style={{ width: size, height: size }}

@@ -63,6 +63,11 @@ func (h nikkiRoutes) handleNikkiAction(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 
+	if isFNOSPlatform(a.siteConfig()) {
+		h.handleFNOSMihomoAction(ctx, w, r, body.Action)
+		return
+	}
+
 	switch body.Action {
 	case "start":
 		if !h.setNikkiUCIEnabled(ctx, w, "1") {
@@ -188,7 +193,75 @@ func (h nikkiRoutes) refreshMihomoProxyProviders(ctx context.Context) (updated, 
 	return updated, failed
 }
 
+func (h nikkiRoutes) handleFNOSMihomoAction(ctx context.Context, w http.ResponseWriter, r *http.Request, action string) {
+	a := h.a
+	if action == "update_subscription" {
+		updated, failed := h.refreshMihomoProxyProviders(ctx)
+		(opsBridge{a}).refreshMihomoMeta(true)
+		a.publishTelemetryOnce()
+		if updated == 0 && failed > 0 {
+			a.recordAudit("operation", "warn", "Mihomo 远端节点池更新失败", map[string]string{"action": action, "client": requestClientIP(r)})
+			writeJSONStatus(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "远端节点池更新失败"})
+			return
+		}
+		a.recordAudit("operation", "notice", fmt.Sprintf("Mihomo 热更新 %d 个远端节点池", updated), map[string]string{"action": action, "client": requestClientIP(r)})
+		writeJSON(w, map[string]any{"ok": true, "output": fmt.Sprintf("已无感热更新 %d 个远端节点池", updated)})
+		return
+	}
+	site := a.siteConfig()
+	name := strings.TrimSpace(site.Mihomo.ContainerName)
+	if name == "" {
+		name = "mihomo"
+	}
+	if site.DockerContainerProtection(name) == "locked" && (action == "stop" || action == "restart") {
+		writeAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "核心代理容器受保护，禁止停止或重启")
+		return
+	}
+	client := a.life.dockerActionClient
+	if client == nil {
+		client = a.life.dockerClient
+	}
+	if client == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "Docker 引擎不可用")
+		return
+	}
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://docker/containers/%s/%s", url.PathEscape(name), action), nil)
+	if reqErr != nil {
+		writeAPIError(w, http.StatusInternalServerError, httpx.CodeInternalError, "构造容器请求失败")
+		return
+	}
+	resp, err := client.Do(req)
+	level := "notice"
+	if action == "stop" {
+		level = "warn"
+	}
+	ok := err == nil && resp != nil && resp.StatusCode < 400
+	a.recordAudit("operation", level, "Mihomo 容器执行操作: "+action, map[string]string{
+		"action": action, "container": name, "ok": fmt.Sprintf("%t", ok), "client": requestClientIP(r),
+	})
+	if err != nil {
+		writeAPIError(w, http.StatusBadGateway, httpx.CodeUpstreamError, "Mihomo 容器操作请求失败")
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		writeJSONStatus(w, http.StatusBadGateway, map[string]any{"ok": false, "status": resp.StatusCode, "error": "Mihomo 容器操作失败"})
+		return
+	}
+	dockers := (dockerBridge{a}).readDocker()
+	a.cache.mu.Lock()
+	a.cache.cachedDocker = dockers
+	a.cache.mu.Unlock()
+	(opsBridge{a}).refreshMihomoMeta(true)
+	a.publishTelemetryOnce()
+	writeJSON(w, map[string]any{"ok": true, "container": name})
+}
+
 func (h nikkiRoutes) handleNikkiRules(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(h.a.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主机使用 Docker Mihomo，不支持 Nikki mixin 规则编辑")
+		return
+	}
 	if r.Method == http.MethodGet {
 		h.handleNikkiRulesGet(w)
 		return

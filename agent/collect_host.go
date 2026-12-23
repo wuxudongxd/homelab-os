@@ -3,14 +3,29 @@ package main
 import (
 	"bufio"
 	"homelab-agent/internal/config"
+	hw "homelab-agent/internal/hardware"
 	"homelab-agent/internal/sysx"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	hostIdentityOnce  sync.Once
+	hostIdentityModel string
+	hostIdentityCPU   string
+)
+
+func cachedHostIdentity() (modelName, cpuModel string) {
+	hostIdentityOnce.Do(func() {
+		hostIdentityModel, hostIdentityCPU = hw.ReadHostHardwareIdentity("/sys", "/proc/cpuinfo")
+	})
+	return hostIdentityModel, hostIdentityCPU
+}
 
 func readConntrackStats() (int, map[string]int) {
 	perIP := make(map[string]int)
@@ -34,15 +49,8 @@ func readConntrackStats() (int, map[string]int) {
 	return total, perIP
 }
 
-func readLanIPv4(site *config.SiteConfig) string {
-	if site != nil {
-		if gw := strings.TrimSpace(site.GatewayIP); gw != "" {
-			if ip := net.ParseIP(gw); ip != nil && ip.To4() != nil {
-				return ip.To4().String()
-			}
-		}
-	}
-	iface, err := net.InterfaceByName("br-lan")
+func readIfaceIPv4(ifName string) string {
+	iface, err := net.InterfaceByName(ifName)
 	if err != nil || iface.Flags&net.FlagUp == 0 {
 		return ""
 	}
@@ -60,8 +68,43 @@ func readLanIPv4(site *config.SiteConfig) string {
 	return ""
 }
 
+func readLanIPv4(site *config.SiteConfig) string {
+	if site != nil {
+		if gw := strings.TrimSpace(site.GatewayIP); gw != "" {
+			if ip := net.ParseIP(gw); ip != nil && ip.To4() != nil {
+				return ip.To4().String()
+			}
+		}
+	}
+	return readIfaceIPv4(site.LANInterfaceName())
+}
+
+func readHostIPv4(site *config.SiteConfig) string {
+	if site != nil {
+		if raw := strings.TrimSpace(site.HostIP); raw != "" {
+			if ip := net.ParseIP(raw); ip != nil && ip.To4() != nil {
+				return ip.To4().String()
+			}
+		}
+		if ip := readIfaceIPv4(site.LANInterfaceName()); ip != "" {
+			return ip
+		}
+	}
+	return readLanIPv4(site)
+}
+
 func readWanIPv4() (string, bool) {
-	modemIP := activeSite().ModemIP
+	site := activeSite()
+	if site != nil && site.IsFNOS() {
+		if gw := buildGatewayRouterTelemetry(site); gw != nil {
+			if gw.WANIP != "" {
+				return gw.WANIP, gw.Online || gw.Authenticated
+			}
+			return "", gw.Online
+		}
+		return "", false
+	}
+	modemIP := site.ModemIP
 	for _, ifName := range []string{"pppoe-wan", "eth0"} {
 		iface, err := net.InterfaceByName(ifName)
 		if err != nil || iface.Flags&net.FlagUp == 0 {
@@ -86,23 +129,52 @@ func readWanIPv4() (string, bool) {
 	return "", false
 }
 
+func applySystemNetworkIdentity(out *SystemTelemetry, site *config.SiteConfig, isFNOS bool, wanAddr *wanAddressSummary) {
+	out.LanIP = readLanIPv4(site)
+	if isFNOS || (site != nil && site.HostIP != "") {
+		out.HostIP = readHostIPv4(site)
+	}
+	if site != nil && site.ModemLabel != "" {
+		out.ModemLabel = site.ModemLabel
+	}
+	if isFNOS {
+		if gw := buildGatewayRouterTelemetry(site); gw != nil {
+			out.WanIP = gw.WANIP
+			out.WanProto = gw.WANProto
+			out.WanGateway = gw.WANGateway
+			out.WanDownMbps = gw.WANDownMbps
+			out.WanUpMbps = gw.WANUpMbps
+			out.WanOnline = gw.WANIP != "" || gw.Online
+		}
+		return
+	}
+	out.WanIP, out.WanOnline = readWanIPv4()
+	out.WanAddress = wanAddr.Current(out.WanIP, time.Now())
+}
+
 func (a *Agent) readSystem(conntrackTotal int) SystemTelemetry {
+	site := a.siteConfig()
+	isFNOS := site != nil && site.IsFNOS()
+	modelName, cpuModel := cachedHostIdentity()
 	out := SystemTelemetry{
-		Host:          a.siteConfig().HostDisplayName(),
+		Host:          site.HostDisplayName(),
+		Model:         modelName,
+		CPUModel:      cpuModel,
 		OSVersion:     a.life.osVersion,
 		KernelVersion: a.life.kernelVersion,
 	}
-	if conntrackTotal >= 0 {
+	if !isFNOS && conntrackTotal >= 0 {
 		v := conntrackTotal
 		out.ConntrackCount = &v
 	}
-	out.LanIP = readLanIPv4(a.siteConfig())
-	out.WanIP, out.WanOnline = readWanIPv4()
-	out.WanAddress = a.rates.wanAddress.Load().Current(out.WanIP, time.Now())
+	applySystemNetworkIdentity(&out, site, isFNOS, a.rates.wanAddress.Load())
 
 	a.rates.mu.Lock()
 	out.WanLatencyMs, out.WanHopMs = a.rates.wanLatencies(time.Now())
 	// Dialled in is not enough: the line can hold an address and carry nothing.
+	if isFNOS && out.WanIP == "" && !a.rates.wanProbeAt.IsZero() && a.rates.wanProbeOnline {
+		out.WanOnline = true
+	}
 	out.WanOnline = out.WanOnline && !a.rates.lineDown(time.Now())
 	if out.WanIP != "" && a.rates.wanISPCache.IP == out.WanIP && time.Since(time.Unix(a.rates.wanISPCache.UpdatedAt, 0)) < wanISPCacheTTL {
 		out.WanISP = a.rates.wanISPCache.ISP
@@ -190,21 +262,31 @@ func (a *Agent) readSystem(conntrackTotal int) SystemTelemetry {
 		a.rates.mu.Unlock()
 	}
 	out.TempC = readCPUTempCPtr("/sys/class/thermal/thermal_zone*")
-	if b, err := os.ReadFile("/sys/class/powercap/intel-rapl:0/energy_uj"); err == nil {
-		if uj, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64); err == nil {
-			now := time.Now()
-			a.rates.mu.Lock()
-			if !a.rates.prevRaplTime.IsZero() && uj >= a.rates.prevRaplUJ {
-				dt := now.Sub(a.rates.prevRaplTime).Seconds()
-				if dt > 0.2 {
-					w := round1(float64(uj-a.rates.prevRaplUJ) / 1e6 / dt)
-					out.CPUPowerW = &w
+	if isFNOS {
+		out.ThermalSensors = hw.ReadThermalSensors("/sys")
+		if out.TempC == nil {
+			for _, s := range out.ThermalSensors {
+				if s.ID == "cpu-pkg" && s.TempC > 0 {
+					v := s.TempC
+					out.TempC = &v
+					break
 				}
 			}
-			a.rates.prevRaplUJ = uj
-			a.rates.prevRaplTime = now
-			a.rates.mu.Unlock()
 		}
+	}
+	if uj, ok := hw.ReadRAPLPackageUJ("/sys"); ok {
+		now := time.Now()
+		a.rates.mu.Lock()
+		if !a.rates.prevRaplTime.IsZero() && uj >= a.rates.prevRaplUJ {
+			dt := now.Sub(a.rates.prevRaplTime).Seconds()
+			if dt > 0.2 {
+				w := round1(float64(uj-a.rates.prevRaplUJ) / 1e6 / dt)
+				out.CPUPowerW = &w
+			}
+		}
+		a.rates.prevRaplUJ = uj
+		a.rates.prevRaplTime = now
+		a.rates.mu.Unlock()
 	}
 	return out
 }

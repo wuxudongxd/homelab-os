@@ -190,7 +190,12 @@ func (e *Engine) loadNikkiProxyAuth() (string, string) {
 		return e.authUser, e.authPass
 	}
 	e.authChecked = time.Now()
-	const cfgPath = "/etc/nikki/run/config.yaml"
+	e.mu.Lock()
+	cfgPath := strings.TrimSpace(e.deps.MihomoConfigPath)
+	e.mu.Unlock()
+	if cfgPath == "" {
+		cfgPath = "/etc/nikki/run/config.yaml"
+	}
 	fi, err := os.Stat(cfgPath)
 	if err != nil {
 		return e.authUser, e.authPass

@@ -14,6 +14,7 @@ import (
 	"homelab-agent/internal/guardian"
 	hw "homelab-agent/internal/hardware"
 	"homelab-agent/internal/model"
+	"strings"
 )
 
 const (
@@ -88,7 +89,7 @@ func handleGET(w http.ResponseWriter, r *http.Request, fn func()) {
 func NewFanController(d string) *FanController {
 	fc := &FanController{hwmonRoot: hw.DefaultHwmonRoot}
 	fc.FanController = hw.NewFanController(d, hw.FanGuardianHooks{
-		Enabled: func() bool { return installedRouter }, HwmonRoot: func() string { return fc.hwmonRoot }, RuntimeDir: guardian.Runtime,
+		Enabled: func() bool { return installedRouter && activePlatformRuntime().IsOpenWrt() }, HwmonRoot: func() string { return fc.hwmonRoot }, RuntimeDir: guardian.Runtime,
 		Lock: func() (func(), error) { return guardian.FanLock(guardian.Runtime) }, Alive: guardian.Alive, CachePWM: guardian.CachePWM,
 	})
 	return fc
@@ -123,6 +124,7 @@ func (h hwBridge) registerBluetooth(mux *http.ServeMux) {
 		StartWorker:   h.a.startWorker,
 		Run:           h.hwRun,
 		SSHArgs:       primaryAPArgs,
+		RegistryOnly:  func() bool { return h.a.siteConfig().IsFNOS() },
 		AliasPath:     func() string { return h.a.sub.bluetooth.aliasPath },
 		HADir:         func() string { return h.a.sub.bluetooth.haDir },
 		ObserveStatus: func(ok bool) { h.a.sub.bluetooth.failures.observe(h.a.sub.notify, "bluetooth", "蓝牙网关", ok) },
@@ -145,8 +147,43 @@ func (h hwBridge) handleSmart(w http.ResponseWriter, r *http.Request) {
 }
 func (h hwBridge) handleUsage(w http.ResponseWriter, r *http.Request) {
 	t := h.a.toolbox()
+	site := h.a.siteConfig()
+	isFNOS := site != nil && site.IsFNOS()
+	findRoot := func(id string) (driveFileRoot, bool) {
+		for _, rt := range allowedDriveRoots {
+			if rt.ID == id {
+				return rt, true
+			}
+		}
+		return driveFileRoot{}, false
+	}
 	hw.HandleUsage(w, r, hw.UsageDeps{
 		GetCached: t.usage.get, PutCached: t.usage.put, ScanSlot: t.scanSlot, Run: h.hwRun, Confirmed: h.a.confirmed, ErrorCode: apiErrorCodeForStatus, MarkOwn: t.wake.markOwn, EndOwn: t.wake.endOwn,
+		ValidRoot: func(id string) bool {
+			if id == "nvme" || id == "sata" {
+				return true
+			}
+			_, ok := findRoot(id)
+			return ok
+		},
+		EffectiveMount: func(id string) string {
+			if rt, ok := findRoot(id); ok {
+				return toDriveRoot(rt).EffectiveMountPoint()
+			}
+			return ""
+		},
+		IsProtected: func(id, base, fullPath string) bool {
+			if rt, ok := findRoot(id); ok {
+				return isProtectedDrivePath(rt, base, fullPath)
+			}
+			return false
+		},
+		IsSpinningRoot: func(id string) bool {
+			if isFNOS {
+				return hw.HasAnyRotationalDisk(site)
+			}
+			return id == "sata"
+		},
 		ResolvePath: func(id, rel string) (bool, string, string, int, string) {
 			rt, b, tgt, _, st, msg := resolveSafeDrivePath(id, rel)
 			return rt.requireMount, b, tgt, st, msg
@@ -171,10 +208,17 @@ func (h hwBridge) sataPowerLocked() string {
 	return h.a.cache.sataState
 }
 func (h hwBridge) sampleDiskWake() {
+	if site := h.a.siteConfig(); site != nil && site.IsFNOS() && !hw.HasAnyRotationalDisk(site) {
+		return
+	}
 	hw.AuditWakeEvent(h.a.toolbox().wake.sample(time.Now(), h.sataPowerLocked()), h.a.recordAudit)
 }
 func (h hwBridge) handleDiskWake(w http.ResponseWriter, r *http.Request) {
 	handleGET(w, r, func() {
+		if site := h.a.siteConfig(); site != nil && site.IsFNOS() && !hw.HasAnyRotationalDisk(site) {
+			hw.HandleDiskWakeUnavailable(w, r)
+			return
+		}
 		hw.HandleDiskWakeState(w, r, h.sataPowerLocked, &h.a.toolbox().wake.mu, &h.a.toolbox().wake.inner)
 	})
 }
@@ -207,13 +251,17 @@ func toDS(stats map[string]dockerStatSample) map[string]dc.StatSample {
 }
 func (d dockerBridge) dh() *dc.History { return &d.a.toolbox().docker.inner }
 func (d dockerBridge) handleCaddyRoutes(w http.ResponseWriter, r *http.Request) {
-	handleGET(w, r, func() { dc.HandleCaddyRoutes(w, r, caddyfilePath) })
+	path := caddyfilePath
+	if site := d.a.siteConfig(); site != nil && strings.TrimSpace(site.CaddyfilePath) != "" {
+		path = strings.TrimSpace(site.CaddyfilePath)
+	}
+	handleGET(w, r, func() { dc.HandleCaddyRoutes(w, r, path) })
 }
 func (d dockerBridge) handleDockerHistory(w http.ResponseWriter, r *http.Request) {
 	handleGET(w, r, func() { d.dh().HandleHistoryAt(w, r, d.a.toolbox().docker.path) })
 }
 func (d dockerBridge) handleDockerInspect(w http.ResponseWriter, r *http.Request) {
-	handleGET(w, r, func() { dc.HandleInspect(w, r, d.a.life.dockerClient) })
+	handleGET(w, r, func() { dc.HandleInspectForSite(w, r, d.a.life.dockerClient, d.a.siteConfig()) })
 }
 func (d dockerBridge) handleDockerLogStream(w http.ResponseWriter, r *http.Request) {
 	handleGET(w, r, func() { dc.HandleLogStream(w, r, d.a.life.dockerClient, d.a.toolbox().logSlots, dockerLogWriteTimeout) })
@@ -226,14 +274,14 @@ func (d dockerBridge) auditContainerHealth(l []DockerTelemetry) {
 }
 func (d dockerBridge) noteDockerAction(n string) { d.dh().NoteAction(n) }
 func (d dockerBridge) dockerActionGuard(r *http.Request, n, act string) (int, string) {
-	return dc.ActionGuard(r, n, act, d.a.confirmed)
+	return dc.ActionGuardForSite(r, d.a.siteConfig(), n, act, d.a.confirmed)
 }
 func (d dockerBridge) auditDockerAction(r *http.Request, n, act string, st int) {
-	dc.AuditAction(r, n, act, st, d.noteDockerAction, d.a.recordAudit)
+	dc.AuditActionForSite(r, d.a.siteConfig(), n, act, st, d.noteDockerAction, d.a.recordAudit)
 }
 func (d dockerBridge) readDocker() []DockerTelemetry {
 	d.a.cache.mu.RLock()
 	s := toDS(d.a.cache.dockerStats)
 	d.a.cache.mu.RUnlock()
-	return dc.ReadContainers(d.a.life.dockerClient, s)
+	return dc.ReadContainersForSite(d.a.life.dockerClient, s, d.a.siteConfig())
 }

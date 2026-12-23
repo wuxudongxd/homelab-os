@@ -1,5 +1,9 @@
 import { tr } from "../../i18n/index.ts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { StorageDrive } from "../../types/network";
+import { useCapabilities } from "../../store/telemetryStore";
+import { isDriveSectionVisible } from "../../engine/capabilities.ts";
+import { getDriveRootKey, isNvmeDrive } from "../../features/drive/DriveOverviewSection";
 import {
   IconChevronLeft as ChevronLeft,
   IconChevronRight as ChevronRight,
@@ -22,7 +26,7 @@ import {
   type UsageResult,
 } from "./toolsApi";
 import {
-  ROOTS,
+  buildDriveRootOptions,
   SmartSection,
   WakeList,
   WakeSection,
@@ -160,15 +164,20 @@ function UsageSection({
   hideRootSwitcher = false,
   header,
   mountPoint,
+  drives,
 }: {
   mountPoint?: string;
   controlledRoot?: DiskRoot;
   onSelectRoot?: (next: DiskRoot) => void;
   hideRootSwitcher?: boolean;
   header?: ReactNode;
+  drives?: ReadonlyArray<StorageDrive>;
 }) {
-  const [innerRoot, setInnerRoot] = useState<DiskRoot>(controlledRoot ?? "nvme");
+  const rootOptions = useMemo(() => buildDriveRootOptions(drives), [drives]);
+  const [innerRoot, setInnerRoot] = useState<DiskRoot>(() => controlledRoot ?? rootOptions[0]?.id ?? "nvme");
   const root = controlledRoot ?? innerRoot;
+  const activeDrive = useMemo(() => drives?.find((d) => getDriveRootKey(d) === root), [drives, root]);
+  const isSataSpinDrive = activeDrive ? !isNvmeDrive(activeDrive) : root === "sata";
   const [path, setPath] = useState("/");
   const [result, setResult] = useState<UsageResult | null>(null);
   const [loadingCache, setLoadingCache] = useState(false);
@@ -196,7 +205,7 @@ function UsageSection({
     setError("");
     cached.current = ctrl;
     getJSON<{ cached: boolean; result?: UsageResult }>(
-      `/api/v1/tools/storage/usage?root=${root}&path=${encodeURIComponent(path)}`,
+      `/api/v1/tools/storage/usage?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`,
       ctrl.signal,
     )
       .then((res) => {
@@ -246,12 +255,12 @@ function UsageSection({
     >
       <Square size={11} />{" "}{tr("停止")}
     </Button>
-  ) : root === "sata" ? (
+  ) : isSataSpinDrive ? (
     <Button
       variant={armed === "scan" ? "danger-solid" : "secondary"}
       className="min-w-[64px] shrink-0 justify-center tool-touch"
       disabled={loadingCache || running === "scan"}
-      onClick={() => press("scan", "storage.scan", `sata:${path}`, scan, (e) => setError(errorText(e)))}
+      onClick={() => press("scan", "storage.scan", `${root}:${path}`, scan, (e) => setError(errorText(e)))}
     >
       {armed === "scan" ? tr("确认唤醒") : tr("扫描")}
     </Button>
@@ -300,7 +309,7 @@ function UsageSection({
         <div className="tool-bar">
           {!hideRootSwitcher ? (
             <CapsuleSeg
-              options={ROOTS}
+              options={rootOptions}
               value={root}
               onChange={(v) => {
                 abort.current?.abort();
@@ -346,7 +355,7 @@ function UsageSection({
           </span>
         </div>
       )}
-      {root === "sata" && !scanning && (
+      {isSataSpinDrive && !scanning && (
         <div className="tool-note" data-tone="warn">
           {tr("扫描会唤醒机械盘并让它保持运转到扫描结束。{0}", result ? tr("下方为上次扫描的结果。") : "")}
         </div>
@@ -395,6 +404,7 @@ export function StorageDeepPanel({
   hideRootSwitcher = false,
   header,
   mountPoint,
+  drives,
 }: {
   mountPoint?: string;
   activeSection?: StorageDeepSection;
@@ -402,9 +412,16 @@ export function StorageDeepPanel({
   onSelectRoot?: (next: DiskRoot) => void;
   hideRootSwitcher?: boolean;
   header?: ReactNode;
+  drives?: ReadonlyArray<StorageDrive>;
 } = {}) {
+  const caps = useCapabilities();
+  const visibleSections = useMemo(
+    () => SECTIONS.filter((s) => isDriveSectionVisible(s.id, caps)),
+    [caps],
+  );
   const [innerSection, setInnerSection] = useState<StorageDeepSection>("usage");
-  const section = activeSection ?? innerSection;
+  const rawSection = activeSection ?? innerSection;
+  const section: StorageDeepSection = isDriveSectionVisible(rawSection, caps) ? rawSection : "usage";
   if (activeSection) {
     return (
       <div>
@@ -415,11 +432,23 @@ export function StorageDeepPanel({
             hideRootSwitcher={hideRootSwitcher}
             header={header}
             mountPoint={mountPoint}
+            drives={drives}
           />
         )}
-        {section === "wake" && <WakeSection hdIdleEndpoint={STORAGE_ENDPOINTS.hdIdle} />}
-        {section === "smart" && <SmartSection />}
-        {section === "samba" && <SambaSection sharesEndpoint={STORAGE_ENDPOINTS.sambaShares} />}
+        {section === "wake" && (
+          <WakeSection
+            hdIdleEndpoint={STORAGE_ENDPOINTS.hdIdle}
+            hasHdIdle={caps.hdIdle}
+            hasWakeTrace={caps.diskWakeTrace}
+          />
+        )}
+        {section === "smart" && <SmartSection drives={drives} />}
+        {section === "samba" && (
+          <SambaSection
+            sharesEndpoint={STORAGE_ENDPOINTS.sambaShares}
+            canWriteShares={caps.sambaSharesWrite}
+          />
+        )}
       </div>
     );
   }
@@ -431,14 +460,25 @@ export function StorageDeepPanel({
           ariaLabel={tr("存储详情分区")}
           value={section}
           onChange={setInnerSection}
-          options={SECTIONS}
+          options={visibleSections}
         />
       </div>
       <div className="p-3.5 md:p-4">
-        {section === "usage" && <UsageSection />}
-        {section === "wake" && <WakeSection hdIdleEndpoint={STORAGE_ENDPOINTS.hdIdle} />}
-        {section === "smart" && <SmartSection />}
-        {section === "samba" && <SambaSection sharesEndpoint={STORAGE_ENDPOINTS.sambaShares} />}
+        {section === "usage" && <UsageSection drives={drives} />}
+        {section === "wake" && (
+          <WakeSection
+            hdIdleEndpoint={STORAGE_ENDPOINTS.hdIdle}
+            hasHdIdle={caps.hdIdle}
+            hasWakeTrace={caps.diskWakeTrace}
+          />
+        )}
+        {section === "smart" && <SmartSection drives={drives} />}
+        {section === "samba" && (
+          <SambaSection
+            sharesEndpoint={STORAGE_ENDPOINTS.sambaShares}
+            canWriteShares={caps.sambaSharesWrite}
+          />
+        )}
       </div>
     </section>
   );

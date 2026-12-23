@@ -83,8 +83,9 @@ export function GaussianSpectrumSvg({
   const ourPeakY = padT + plotH * 0.14;
   const ourPath = `M ${ourCenter - ourHalf} ${baseY} C ${ourCenter - ourHalf * 0.62} ${baseY}, ${ourCenter - ourHalf * 0.56} ${ourPeakY}, ${ourCenter - ourHalf * 0.34} ${ourPeakY} L ${ourCenter + ourHalf * 0.34} ${ourPeakY} C ${ourCenter + ourHalf * 0.56} ${ourPeakY}, ${ourCenter + ourHalf * 0.62} ${baseY}, ${ourCenter + ourHalf} ${baseY}`;
 
-  const nbrCount = Math.max(active.coChannelExternal, active.strongNeighbors);
-  const hasNbrDbm = typeof active.strongestDbm === "number" && active.strongestDbm < 0;
+  const scanOk = active.scanAvailable !== false;
+  const nbrCount = scanOk ? Math.max(active.coChannelExternal, active.strongNeighbors) : 0;
+  const hasNbrDbm = scanOk && typeof active.strongestDbm === "number" && active.strongestDbm < 0;
   const nbrDbm = hasNbrDbm ? active.strongestDbm : -75;
   const nbrPeakFrac = Math.max(0.26, Math.min(0.74, (-nbrDbm - 30) / 70));
   const nbrPeakY = padT + plotH * nbrPeakFrac;

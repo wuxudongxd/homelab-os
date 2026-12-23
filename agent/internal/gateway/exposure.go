@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homelab-agent/internal/miwifi"
 )
 
 type ExposureEntry struct {
@@ -433,28 +435,88 @@ func MergeExposure(config, kernel []ExposureEntry, sources map[string]bool) Expo
 	return out
 }
 
-func CollectExposure(ctx context.Context, deps ExposureDeps) ExposureView {
-	secs, err := deps.ReadUCI(ctx, "firewall")
-	rules := StaticExposure(secs)
-	leases := deps.ReadUPnP(ctx)
-	now := time.Now().Unix()
-	for _, l := range leases.Leases {
-		if l.Expires > 0 && l.Expires <= now {
-			continue
+// BuildMiWiFiExposure builds an ExposureView from MiWiFi port forwarding and UPnP tables.
+// Because router kernel nftables are not directly inspectable, sources["kernel"] stays false
+// and consistency is honestly reported as "unknown".
+func BuildMiWiFiExposure(snap miwifi.Snapshot) ExposureView {
+	authOK := snap.Health.AuthState == miwifi.AuthOK
+	out := ExposureView{
+		Sources: map[string]bool{
+			"static": authOK,
+			"upnp":   authOK && snap.UPnP.Known,
+			"kernel": false,
+		},
+		Entries: []ExposureEntry{},
+	}
+	if !authOK {
+		return out
+	}
+	for _, pf := range snap.PortForwards {
+		protos := []string{strings.ToLower(pf.Proto)}
+		if strings.EqualFold(pf.Proto, "TCP/UDP") || pf.Proto == "" {
+			protos = []string{"tcp", "udp"}
 		}
-		rules = append(rules, ExposureEntry{Kind: "dnat", Source: "upnp", Family: "ipv4", Protocol: strings.ToLower(l.Proto), ExternalPort: strconv.Itoa(l.ExtPort), Target: l.IntAddr, InternalPort: strconv.Itoa(l.IntPort)})
+		for _, p := range protos {
+			out.Entries = append(out.Entries, ExposureEntry{
+				Kind:         "dnat",
+				Protocol:     exposureProto(p),
+				ExternalPort: pf.SrcPort,
+				Target:       pf.DestIP,
+				InternalPort: pf.DestPort,
+				Family:       "ipv4",
+				Name:         pf.Name,
+				Source:       "static",
+				Consistency:  "unknown",
+			})
+		}
 	}
-	data, nerr := deps.RunCmd(ctx, "nft", "-n", "list", "ruleset")
-	var kernel []ExposureEntry
-	var complete bool
-	if nerr == nil {
-		kernel, complete = KernelExposure(data)
+	for _, l := range snap.UPnP.Leases {
+		out.Entries = append(out.Entries, ExposureEntry{
+			Kind:         "dnat",
+			Protocol:     exposureProto(l.Proto),
+			ExternalPort: strconv.Itoa(l.ExtPort),
+			Target:       l.IntAddr,
+			InternalPort: strconv.Itoa(l.IntPort),
+			Family:       "ipv4",
+			Name:         l.Desc,
+			Source:       "upnp",
+			Consistency:  "unknown",
+		})
 	}
-	out := MergeExposure(rules, kernel, map[string]bool{"static": err == nil, "upnp": leases.Known, "kernel": complete})
+	sort.SliceStable(out.Entries, func(i, j int) bool { return out.Entries[i].ExternalPort < out.Entries[j].ExternalPort })
+	return out
+}
+
+func CollectExposure(ctx context.Context, deps ExposureDeps) ExposureView {
+	var out ExposureView
+	if fn, _ := activeMiWiFiSource(); fn != nil {
+		snap, _ := fn()
+		out = BuildMiWiFiExposure(snap)
+	} else {
+		secs, err := deps.ReadUCI(ctx, "firewall")
+		rules := StaticExposure(secs)
+		leases := deps.ReadUPnP(ctx)
+		now := time.Now().Unix()
+		for _, l := range leases.Leases {
+			if l.Expires > 0 && l.Expires <= now {
+				continue
+			}
+			rules = append(rules, ExposureEntry{Kind: "dnat", Source: "upnp", Family: "ipv4", Protocol: strings.ToLower(l.Proto), ExternalPort: strconv.Itoa(l.ExtPort), Target: l.IntAddr, InternalPort: strconv.Itoa(l.IntPort)})
+		}
+		data, nerr := deps.RunCmd(ctx, "nft", "-n", "list", "ruleset")
+		var kernel []ExposureEntry
+		var complete bool
+		if nerr == nil {
+			kernel, complete = KernelExposure(data)
+		}
+		out = MergeExposure(rules, kernel, map[string]bool{"static": err == nil, "upnp": leases.Known, "kernel": complete})
+	}
 	if deps.Clients.Mu != nil && deps.Clients.IPToName != nil {
 		deps.Clients.Mu.Lock()
 		for i := range out.Entries {
-			out.Entries[i].Name = (*deps.Clients.IPToName)[out.Entries[i].Target]
+			if name := (*deps.Clients.IPToName)[out.Entries[i].Target]; name != "" {
+				out.Entries[i].Name = name
+			}
 		}
 		deps.Clients.Mu.Unlock()
 	}

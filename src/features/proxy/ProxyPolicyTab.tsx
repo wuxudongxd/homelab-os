@@ -11,6 +11,7 @@ import {
   IconMore as MoreHorizontal,
 } from "../../components/v5/KubaiIcons";
 import type { MihomoMode, NetworkSnapshot, ProxyGroup, RegionPool } from "../../types/network";
+import { resolveCapabilities } from "../../engine/capabilities";
 import {
   fetchLiveTrafficAnalytics,
   type LiveTrafficAnalyticsResponse,
@@ -687,21 +688,23 @@ function PolicyDesktopView({
             </div>
           )}
 
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onRunUpdateRules()}
-              title={tr("更新分流规则")}
-              className="u5-btn u5-btn-secondary"
-            >
-              <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin text-[var(--u5-blue)]" : ""} />
-              <span>{tr("更新规则")}</span>
-            </button>
-          </div>
+          {resolveCapabilities(snap).mihomoRuleProviders && (
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void onRunUpdateRules()}
+                title={tr("更新分流规则")}
+                className="u5-btn u5-btn-secondary"
+              >
+                <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin text-[var(--u5-blue)]" : ""} />
+                <span>{tr("更新规则")}</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="rounded-[var(--u5-r-ctrl)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3.5 py-1 [&>section]:!gap-2 [&>section]:!border-b-0 [&>section]:!pb-0">
+        <div className="rounded-[var(--u5-r-ctrl)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3.5 py-1 empty:hidden [&>section]:!gap-2 [&>section]:!border-b-0 [&>section]:!pb-0">
           <AutopilotCard variant="flat" />
         </div>
 
@@ -845,15 +848,17 @@ function PolicyMobileView({
 
       {bulkOpen && (
         <div className="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunUpdateRules()}
-            className="u5-btn u5-btn-secondary shrink-0"
-          >
-            <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin" : ""} />
-            <span>{tr("更新规则")}</span>
-          </button>
+          {resolveCapabilities(snap).mihomoRuleProviders && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void onRunUpdateRules()}
+              className="u5-btn u5-btn-secondary shrink-0"
+            >
+              <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin" : ""} />
+              <span>{tr("更新规则")}</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={busyAction !== null}
@@ -869,10 +874,12 @@ function PolicyMobileView({
       <div className="flex items-center justify-between gap-2 border-b border-[var(--u5-hairline)]" role="tablist" aria-label={tr("策略子视图")}>
         {(
           [
-            { id: "groups", label: tr("策略组 {0}", primaryPolicyGroups.length) },
-            { id: "regions", label: tr("地区池 {0}", regionPoolsList.length) },
-            { id: "rules", label: tr("规则集 {0}", snap.ruleProviders.length) },
-          ] as const
+            { id: "groups" as const, label: tr("策略组 {0}", primaryPolicyGroups.length) },
+            { id: "regions" as const, label: tr("地区池 {0}", regionPoolsList.length) },
+            ...(resolveCapabilities(snap).mihomoRuleProviders || snap.ruleProviders.length > 0
+              ? [{ id: "rules" as const, label: tr("规则集 {0}", snap.ruleProviders.length) }]
+              : []),
+          ]
         ).map((item) => {
           const active = policySubView === item.id;
           return (

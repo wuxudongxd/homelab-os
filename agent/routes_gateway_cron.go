@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"homelab-agent/internal/httpx"
+	"homelab-agent/internal/ops"
 	"homelab-agent/internal/sysx"
 	"net/http"
 	"os"
@@ -178,6 +179,11 @@ func renderCrontab(lines []string) []byte {
 type gatewayCronRoutes struct{ deps gatewayRoutesDeps }
 
 func (h gatewayCronRoutes) handleCrontabGet(w http.ResponseWriter, _ *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		_, jobs := parseCrontab(ops.ReadDebianCrontabFiles("", ""))
+		writeJSON(w, map[string]any{"jobs": jobs, "readOnly": true})
+		return
+	}
 	ops := h.deps.GatewayOps()
 	ops.cronMu.Lock()
 	raw, err := os.ReadFile(crontabFilePath)
@@ -191,6 +197,10 @@ func (h gatewayCronRoutes) handleCrontabGet(w http.ResponseWriter, _ *http.Reque
 }
 
 func (h gatewayCronRoutes) handleCrontabPost(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持在线修改系统计划任务")
+		return
+	}
 	var req cronWriteReq
 	if err := decodeJSONBody(w, r, &req, 8192); err != nil {
 		writeDecodeJSONError(w, err, "请求参数格式错误")

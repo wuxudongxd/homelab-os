@@ -5,6 +5,7 @@ import {
   IconChevronDown as ChevronDown,
 } from "../v5/KubaiIcons";
 import { pollVisible } from "../../engine/visiblePolling";
+import { useCapabilities } from "../../store/telemetryStore";
 import { Button } from "../ui/Primitives";
 import { useConfirmedAction, useControlStatus } from "./controlHooks";
 import { armGuard, controlStore, formatRemaining, modeLabel, releaseDevice, statusChips, trustDevice, type ControlStatus } from "./controlModel";
@@ -16,6 +17,7 @@ import { armGuard, controlStore, formatRemaining, modeLabel, releaseDevice, stat
  */
 export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string) => boolean }) {
   const status = useControlStatus();
+  const caps = useCapabilities();
   const [open, setOpen] = useState(false);
   const [releasing, setReleasing] = useState<string | null>(null);
   const releaseGuard = useRef(armGuard());
@@ -40,7 +42,8 @@ export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string)
     setOpen(false);
   };
 
-  const chips = statusChips(status);
+  const rawChips = statusChips(status);
+  const chips = caps.safeOpsRecovery ? rawChips : rawChips.filter((c) => c.key !== "pending");
   if (!status || chips.length === 0) return null;
 
   const run = async (work: () => Promise<{ status: ControlStatus }>) => {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"homelab-agent/internal/config"
+	dc "homelab-agent/internal/dockerctl"
 	"homelab-agent/internal/sysx"
 	"net/http"
 	"os"
@@ -14,46 +16,93 @@ import (
 )
 
 func readTailscaleLive() TailscaleTelemetry {
-	out := TailscaleTelemetry{}
+	return readTailscaleLiveFor(nil, activeSite())
+}
+
+func readTailscaleLiveFor(dockerClient *http.Client, site *config.SiteConfig) TailscaleTelemetry {
+	if site != nil && strings.TrimSpace(site.TailscaleContainer) != "" && dockerClient != nil {
+		if ts, ok := dc.ReadTailscaleViaExec(context.Background(), dockerClient, site.TailscaleContainer); ok {
+			return ts
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	raw, err := sysx.Command(ctx, "tailscale", "status", "--json").Output()
 	if err != nil {
-		return out
+		return TailscaleTelemetry{}
 	}
-	var parsed struct {
-		Version      string `json:"Version"`
-		BackendState string `json:"BackendState"`
-		Self         struct {
-			TailscaleIPs []string `json:"TailscaleIPs"`
-		} `json:"Self"`
-		Peer map[string]struct {
-			Online  bool   `json:"Online"`
-			CurAddr string `json:"CurAddr"`
-		} `json:"Peer"`
+	ts, _ := dc.ParseTailscaleStatusJSON(raw)
+	return ts
+}
+
+func readSystemdHostServices(svcs []config.SystemdServiceCfg) []HostServiceTelemetry {
+	if len(svcs) == 0 {
+		return []HostServiceTelemetry{}
 	}
-	if json.Unmarshal(raw, &parsed) != nil {
-		return out
-	}
-	out.Version = parsed.Version
-	out.Online = parsed.BackendState == "Running"
-	if len(parsed.Self.TailscaleIPs) > 0 {
-		out.IP = parsed.Self.TailscaleIPs[0]
-	}
-	for _, p := range parsed.Peer {
-		if !p.Online {
-			continue
-		}
-		if p.CurAddr != "" {
-			out.DirectPeers++
-		} else {
-			out.RelayPeers++
+	units := make([]string, 0, len(svcs))
+	for _, s := range svcs {
+		if u := strings.TrimSpace(s.Unit); u != "" {
+			units = append(units, u)
 		}
 	}
-	return out
+	if len(units) == 0 {
+		return []HostServiceTelemetry{}
+	}
+	args := append([]string{"show", "--property=Id,ActiveState,UnitFileState", "--"}, units...)
+	raw, err := cmdOutputTimeout(3*time.Second, "systemctl", args...)
+	type unitState struct {
+		active string
+		file   string
+	}
+	states := make(map[string]unitState, len(units))
+	if err == nil {
+		var curID string
+		var cur unitState
+		flush := func() {
+			if curID != "" {
+				states[curID] = cur
+			}
+			curID = ""
+			cur = unitState{}
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				flush()
+				continue
+			}
+			k, v, ok := strings.Cut(line, "=")
+			if !ok {
+				continue
+			}
+			switch k {
+			case "Id":
+				curID = v
+			case "ActiveState":
+				cur.active = v
+			case "UnitFileState":
+				cur.file = v
+			}
+		}
+		flush()
+	}
+	res := make([]HostServiceTelemetry, 0, len(svcs))
+	for _, s := range svcs {
+		st := states[s.Unit]
+		res = append(res, HostServiceTelemetry{
+			ID:      s.ID,
+			Name:    s.Name,
+			Running: st.active == "active",
+			Enabled: st.file == "enabled" || st.file == "static",
+		})
+	}
+	return res
 }
 
 func readHostServices() []HostServiceTelemetry {
+	if site := activeSite(); site != nil && (site.IsFNOS() || len(site.SystemdServices) > 0) {
+		return readSystemdHostServices(site.SystemdServices)
+	}
 	defs := []struct {
 		id   string
 		name string
@@ -90,6 +139,9 @@ func readHostServices() []HostServiceTelemetry {
 }
 
 func detectWanL3Device() string {
+	if site := activeSite(); site != nil && site.IsFNOS() {
+		return ""
+	}
 	if dev := currentWanDevice(); dev != "" {
 		return dev
 	}
@@ -98,6 +150,9 @@ func detectWanL3Device() string {
 
 // SQM writes require the device reported by the router, never a guessed name.
 func currentWanDevice() string {
+	if site := activeSite(); site != nil && site.IsFNOS() {
+		return ""
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	out, err := sysx.Command(ctx, "ubus", "call", "network.interface.wan", "status").Output()
@@ -113,6 +168,9 @@ func currentWanDevice() string {
 }
 
 func readSQMConfig() SQMTelemetry {
+	if site := activeSite(); site != nil && site.IsFNOS() {
+		return SQMTelemetry{}
+	}
 	dev := currentWanDevice()
 	if !regexpIface(dev) {
 		return SQMTelemetry{}

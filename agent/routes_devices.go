@@ -61,6 +61,10 @@ func (h devicesRoutes) registerStaticDHCP(mux *http.ServeMux, readConfig func(st
 			writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 			return
 		}
+		if isFNOSPlatform(a.siteConfig()) {
+			writeUnsupportedPlatform(w, "当前主机不管理主路由 DHCP 静态分配，仅支持只读查看")
+			return
+		}
 		var body struct {
 			MAC  string `json:"mac"`
 			IP   string `json:"ip"`

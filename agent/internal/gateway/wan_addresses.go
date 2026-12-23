@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"homelab-agent/internal/miwifi"
 	"homelab-agent/internal/model"
 	"homelab-agent/internal/sysx"
 )
@@ -367,16 +368,49 @@ type WatchWANDeps struct {
 	StoreSummary    func(*model.WANAddressSummary)
 }
 
+// WANAssignmentFromMiWiFi converts a MiWiFi WAN snapshot into a WANAssignment without running ubus/pppoe-wan.
+// Session stays stable across ticks and changes when WAN IP changes or WAN uptime resets (redial).
+func WANAssignmentFromMiWiFi(snap miwifi.Snapshot, prevUptime, redialEpoch, now int64) (WANAssignment, int64, int64) {
+	if snap.Health.AuthState != miwifi.AuthOK || snap.WAN == nil || !snap.WAN.LinkUp || snap.WAN.IPv4 == "" {
+		return WANAssignment{}, prevUptime, redialEpoch
+	}
+	curUptime := snap.WAN.UptimeSec
+	nextEpoch := redialEpoch
+	if prevUptime > 0 && curUptime > 0 && curUptime+60 < prevUptime {
+		nextEpoch = now
+	}
+	proto := snap.WAN.Proto
+	if proto == "" {
+		proto = "wan"
+	}
+	session := fmt.Sprintf("miwifi:%s:%s", proto, snap.WAN.IPv4)
+	if nextEpoch > 0 {
+		session = fmt.Sprintf("%s:%d", session, nextEpoch)
+	}
+	return WANAssignment{
+		IP:      snap.WAN.IPv4,
+		Prefix:  snap.WAN.IPv6Prefix,
+		Session: session,
+	}, curUptime, nextEpoch
+}
+
 func WatchWANAddresses(ctx context.Context, deps WatchWANDeps) {
 	if deps.Dir == "" || deps.BootID == "" {
 		return
 	}
 	j := WANJournal{Dir: deps.Dir, Audit: deps.Audit, OnChange: deps.OnAddressChange}
 	var failed bool
+	var prevUptime, redialEpoch int64
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
-		state := readWANAssignment(ctx, deps.BootID)
+		var state WANAssignment
+		if fn, _ := activeMiWiFiSource(); fn != nil {
+			snap, _ := fn()
+			state, prevUptime, redialEpoch = WANAssignmentFromMiWiFi(snap, prevUptime, redialEpoch, time.Now().Unix())
+		} else {
+			state = readWANAssignment(ctx, deps.BootID)
+		}
 		if ctx.Err() != nil {
 			return
 		}

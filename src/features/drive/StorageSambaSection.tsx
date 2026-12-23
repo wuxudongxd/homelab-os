@@ -42,7 +42,13 @@ const INITIAL_DRAFT: SambaShareDraft = {
   guestOk: false,
 };
 
-export function SambaSection({ sharesEndpoint = "/api/v1/system/samba-shares" }: { sharesEndpoint?: string }) {
+export function SambaSection({
+  sharesEndpoint = "/api/v1/system/samba-shares",
+  canWriteShares = true,
+}: {
+  sharesEndpoint?: string;
+  canWriteShares?: boolean;
+}) {
   const [data, setData] = useState<{
     sessions: SambaSession[] | null;
     shares: SambaShareItem[] | null;
@@ -149,18 +155,20 @@ export function SambaSection({ sharesEndpoint = "/api/v1/system/samba-shares" }:
           {data.sessions ? tr("{0} 台已连接", data.sessions.length) : "—"}
         </span>
         <div className="ml-auto flex items-center gap-1.5">
-          <Button
-            variant={openForm ? "secondary" : "secondary"}
-            disabled={running !== null}
-            onClick={() => {
-              disarm();
-              setOpenForm((v) => !v);
-              setStatus((s) => ({ ...s, error: "" }));
-            }}
-          >
-            <Plus size={12} />
-            <span>{openForm ? tr("收起") : tr("新增共享")}</span>
-          </Button>
+          {canWriteShares && (
+            <Button
+              variant={openForm ? "secondary" : "secondary"}
+              disabled={running !== null}
+              onClick={() => {
+                disarm();
+                setOpenForm((v) => !v);
+                setStatus((s) => ({ ...s, error: "" }));
+              }}
+            >
+              <Plus size={12} />
+              <span>{openForm ? tr("收起") : tr("新增共享")}</span>
+            </Button>
+          )}
           <Button
             variant="ghost"
             className="tool-touch"
@@ -172,7 +180,7 @@ export function SambaSection({ sharesEndpoint = "/api/v1/system/samba-shares" }:
         </div>
       </div>
 
-      {openForm && (
+      {canWriteShares && openForm && (
         <div className="space-y-2.5 rounded-[var(--u5-r-sm)] border border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/40 p-3">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
@@ -279,14 +287,16 @@ export function SambaSection({ sharesEndpoint = "/api/v1/system/samba-shares" }:
                   {sh.users ? ` (${sh.users})` : ""}
                 </div>
               </div>
-              <Button
-                variant={armed === `del:${sh.id}` ? "danger-solid" : "ghost"}
-                disabled={running !== null}
-                onClick={() => deleteShare(sh)}
-              >
-                <Trash2 size={12} />
-                {armed === `del:${sh.id}` && <span>{tr("确认删除")}</span>}
-              </Button>
+              {canWriteShares && (
+                <Button
+                  variant={armed === `del:${sh.id}` ? "danger-solid" : "ghost"}
+                  disabled={running !== null}
+                  onClick={() => deleteShare(sh)}
+                >
+                  <Trash2 size={12} />
+                  {armed === `del:${sh.id}` && <span>{tr("确认删除")}</span>}
+                </Button>
+              )}
             </div>
           ))}
         </div>

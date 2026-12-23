@@ -1,0 +1,149 @@
+package dockerctl
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"homelab-agent/internal/model"
+)
+
+const tailscaleExecMaxBytes = 256 << 10
+
+// ParseTailscaleStatusJSON decodes `tailscale status --json` output into TailscaleTelemetry.
+func ParseTailscaleStatusJSON(raw []byte) (model.TailscaleTelemetry, bool) {
+	var out model.TailscaleTelemetry
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return out, false
+	}
+	if idx := bytes.IndexByte(trimmed, '{'); idx > 0 {
+		trimmed = trimmed[idx:]
+	}
+	var parsed struct {
+		Version      string `json:"Version"`
+		BackendState string `json:"BackendState"`
+		Self         struct {
+			TailscaleIPs []string `json:"TailscaleIPs"`
+		} `json:"Self"`
+		Peer map[string]struct {
+			Online  bool   `json:"Online"`
+			CurAddr string `json:"CurAddr"`
+		} `json:"Peer"`
+	}
+	if err := json.Unmarshal(trimmed, &parsed); err != nil {
+		return out, false
+	}
+	out.Version = parsed.Version
+	out.Online = parsed.BackendState == "Running"
+	if len(parsed.Self.TailscaleIPs) > 0 {
+		out.IP = parsed.Self.TailscaleIPs[0]
+	}
+	for _, p := range parsed.Peer {
+		if !p.Online {
+			continue
+		}
+		if p.CurAddr != "" {
+			out.DirectPeers++
+		} else {
+			out.RelayPeers++
+		}
+	}
+	return out, true
+}
+
+// DemuxStdout strips Docker's 8-byte multiplexed stream headers, keeping stdout (type 1)
+// frames intact. Falls back to raw bytes when the stream is already unframed JSON.
+func DemuxStdout(raw []byte) []byte {
+	if len(raw) < 8 {
+		return raw
+	}
+	if raw[0] != 1 && raw[0] != 2 || raw[1] != 0 || raw[2] != 0 || raw[3] != 0 {
+		return raw
+	}
+	var out bytes.Buffer
+	i := 0
+	for i+8 <= len(raw) {
+		stream := raw[i]
+		if (stream != 1 && stream != 2) || raw[i+1] != 0 || raw[i+2] != 0 || raw[i+3] != 0 {
+			out.Write(raw[i:])
+			break
+		}
+		sz := int(binary.BigEndian.Uint32(raw[i+4 : i+8]))
+		i += 8
+		if sz < 0 || i+sz > len(raw) {
+			if stream == 1 {
+				out.Write(raw[i:])
+			}
+			break
+		}
+		if stream == 1 {
+			out.Write(raw[i : i+sz])
+		}
+		i += sz
+	}
+	return out.Bytes()
+}
+
+// ReadTailscaleViaExec queries `tailscale status --json` inside a running Docker container
+// over the Docker Engine Unix socket API with bounded timeout and response size.
+func ReadTailscaleViaExec(ctx context.Context, client *http.Client, container string) (model.TailscaleTelemetry, bool) {
+	if client == nil {
+		return model.TailscaleTelemetry{}, false
+	}
+	container = strings.TrimSpace(strings.TrimPrefix(container, "/"))
+	if !ContainerNameRE.MatchString(container) {
+		return model.TailscaleTelemetry{}, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	execCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	createBody := `{"AttachStdout":true,"AttachStderr":false,"Tty":false,"Cmd":["tailscale","status","--json"]}`
+	createURL := "http://docker/containers/" + url.PathEscape(container) + "/exec"
+	req, err := http.NewRequestWithContext(execCtx, http.MethodPost, createURL, strings.NewReader(createBody))
+	if err != nil {
+		return model.TailscaleTelemetry{}, false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return model.TailscaleTelemetry{}, false
+	}
+	createRaw, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	_ = resp.Body.Close()
+	if readErr != nil || resp.StatusCode >= 400 {
+		return model.TailscaleTelemetry{}, false
+	}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if err := json.Unmarshal(createRaw, &created); err != nil || !ContainerIDRE.MatchString(created.ID) {
+		return model.TailscaleTelemetry{}, false
+	}
+
+	startURL := "http://docker/exec/" + url.PathEscape(created.ID) + "/start"
+	startReq, err := http.NewRequestWithContext(execCtx, http.MethodPost, startURL, strings.NewReader(`{"Detach":false,"Tty":false}`))
+	if err != nil {
+		return model.TailscaleTelemetry{}, false
+	}
+	startReq.Header.Set("Content-Type", "application/json")
+	startResp, err := client.Do(startReq)
+	if err != nil {
+		return model.TailscaleTelemetry{}, false
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(startResp.Body, tailscaleExecMaxBytes))
+	_ = startResp.Body.Close()
+	if readErr != nil || startResp.StatusCode >= 400 {
+		return model.TailscaleTelemetry{}, false
+	}
+	return ParseTailscaleStatusJSON(DemuxStdout(raw))
+}

@@ -63,8 +63,9 @@ func (a *Agent) autopilotDeps(onEvent func(AutopilotDecisionEvent)) autopilot.De
 		ReleaseBandwidth:  func() { autopilot.ReleaseBandwidthSlot(a.ops.proxyTestSem) },
 		RefreshMihomoMeta: (opsBridge{a}).refreshMihomoMeta,
 		PublishTelemetry:  a.publishTelemetryOnce,
-		OnEvent:           onEvent,
-		SpeedTestGroup:    a.siteConfig().SpeedTest.ProxyGroup,
+		OnEvent:          onEvent,
+		SpeedTestGroup:   a.siteConfig().SpeedTest.ProxyGroup,
+		MihomoConfigPath: a.siteConfig().Mihomo.ConfigPath,
 	}
 }
 

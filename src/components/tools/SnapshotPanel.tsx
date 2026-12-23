@@ -25,7 +25,7 @@ export function DiffView({ diff }: { diff: SnapshotDiff }) {
   );
 }
 
-export function SnapshotPanel({ title }: { title?: string } = {}) {
+export function SnapshotPanel({ title, allowRestore = true }: { title?: string; allowRestore?: boolean } = {}) {
   const compact = useCompactLayout();
   const [resources, setResources] = useState<SnapshotResource[]>([]);
   const [snapshots, setSnapshots] = useState<ConfigSnapshot[] | null>(null);
@@ -162,7 +162,7 @@ export function SnapshotPanel({ title }: { title?: string } = {}) {
           </div>
           {diff && <DiffView diff={diff} />}
           {diff && !diff.same && diff.lines.length > 0 && (
-            diff.restore ? (
+            allowRestore && diff.restore ? (
               compact ? (
                 <div className="tool-note">{tr("还原只在电脑端操作。")}</div>
               ) : (

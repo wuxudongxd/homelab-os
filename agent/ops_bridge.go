@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"homelab-agent/internal/guardian"
+	hw "homelab-agent/internal/hardware"
 	"homelab-agent/internal/ops"
 	"homelab-agent/internal/safeops"
 	"homelab-agent/internal/sysx"
@@ -123,7 +124,11 @@ func (o opsBridge) listenForRestores(p string) {
 	ops.ListenForRestores(o.a.life.ctx, p, un(o.a.sub.notify))
 }
 func onSpinningDisk(p string) bool {
-	return ops.OnSpinningDiskFromRoots(p, activeSite(), allowedDriveRoots, func(r driveFileRoot) string { return ops.IfEq(r.ID, "sata", r.MountPoint) })
+	site := activeSite()
+	if site != nil && site.IsFNOS() && !hw.HasAnyRotationalDisk(site) {
+		return false
+	}
+	return ops.OnSpinningDiskFromRoots(p, site, allowedDriveRoots, func(r driveFileRoot) string { return ops.IfEq(r.ID, "sata", r.MountPoint) })
 }
 func dataFile(d, n string) string { return ops.DataFile(d, n, onSpinningDisk) }
 func newAuditLog(d string) *auditLog {
@@ -176,26 +181,35 @@ func (a *Agent) oh() ops.Host {
 	o := opsBridge{a}
 	ar := auditRoutes{a}
 	tr := toolsRoutes{a}
+	site := a.siteConfig()
+	isFNOS := site != nil && site.IsFNOS()
+	resources := snapshotResources
+	conntrackScope := ""
+	if isFNOS {
+		resources = ops.FnOSSnapshotResources(a.life.cfg.DataDir, site.CaddyfilePath, site.Mihomo.ConfigPath)
+		conntrackScope = "host"
+	}
 	return ops.Host{
 		Ctx: a.life.ctx, DataDir: a.life.cfg.DataDir, Installed: installedRouter, Notifier: un(a.sub.notify),
-		Resources: snapshotResources, SnapMu: &t.snapMu, NikkiMu: &a.ops.nikkiMu, UCIMu: &a.ops.uciMu,
+		Resources: resources, SnapMu: &t.snapMu, NikkiMu: &a.ops.nikkiMu, UCIMu: &a.ops.uciMu,
 		StateMu: &a.mihomo.mu, MetaMu: &a.mihomo.mihomoMetaMu,
 		Capture: &t.capture.CaptureStore, CaptureSlot: t.captureSlot, CTSlot: t.conntrackSlot,
 		TraceSlot: t.traceSlot, ProbeSlot: t.probeSlot, RunTool: t.run,
 		WanDev: currentWanDevice, CapWanDev: captureWanDevice, InitdEnabled: readInitdEnabled,
-		Confirmed:   a.confirmed,
-		RecordAudit: func(c, l, s string, f ms) { a.recordAudit(c, l, s, f) },
-		SetOutcome:  setAuditOutcome,
-		ScanCT:      ops.ScanConntrackDep(t.scanConntrack, &conntrackPathForTools, func(w *conntrackSnapshot) *ops.ConntrackSnapshot { return w.ConntrackSnapshot }),
-		LocalAddrs:  localAddrsForTools,
-		Mihomo:      ops.MihomoClientConfig{BaseURL: a.life.cfg.MihomoURL, Secret: a.life.cfg.MihomoSecret, HTTPClient: a.life.httpClient},
-		MihomoVer:   &a.mihomo.mihomoVersion, MihomoMode: &a.mihomo.mihomoMode, MihomoPrx: &a.mihomo.mihomoProxies,
-		MihomoSel: &a.mihomo.mihomoSelections, MihomoRSS: &a.mihomo.mihomoRSSMB, MihomoAt: &a.mihomo.mihomoMetaTime,
-		RuleProvs: &a.mihomo.ruleProvs,
-		LatestSum: ops.LatestSummaryFn(a.sub.traffic, func(tc *TrafficCollector) *traffic.LiveMihomoConnSummary { return tc.LatestSummary() }),
-		RSSFn:     mihomoRSS, SelFn: groupSelections, SnapDir: o.snapshotDir(), StageFn: o.stageConfig,
+		Confirmed:      a.confirmed,
+		RecordAudit:    func(c, l, s string, f ms) { a.recordAudit(c, l, s, f) },
+		SetOutcome:     setAuditOutcome,
+		ScanCT:         ops.ScanConntrackDep(t.scanConntrack, &conntrackPathForTools, func(w *conntrackSnapshot) *ops.ConntrackSnapshot { return w.ConntrackSnapshot }),
+		LocalAddrs:     localAddrsForTools,
+		ConntrackScope: conntrackScope,
+		Mihomo:         ops.MihomoClientConfig{BaseURL: a.life.cfg.MihomoURL, Secret: a.life.cfg.MihomoSecret, HTTPClient: a.life.httpClient},
+		MihomoVer:      &a.mihomo.mihomoVersion, MihomoMode: &a.mihomo.mihomoMode, MihomoPrx: &a.mihomo.mihomoProxies,
+		MihomoSel:      &a.mihomo.mihomoSelections, MihomoRSS: &a.mihomo.mihomoRSSMB, MihomoAt: &a.mihomo.mihomoMetaTime,
+		RuleProvs:      &a.mihomo.ruleProvs,
+		LatestSum:      ops.LatestSummaryFn(a.sub.traffic, func(tc *TrafficCollector) *traffic.LiveMihomoConnSummary { return tc.LatestSummary() }),
+		RSSFn:          mihomoRSS, SelFn: groupSelections, SnapDir: o.snapshotDir(), StageFn: o.stageConfig,
 		Config: ops.ConfigHooks{
-			InstalledRouter: configInstalledRouter, StoreFactory: configStoreFactory,
+			InstalledRouter: configInstalledRouter, IsFNOS: func() bool { return a.siteConfig().IsFNOS() }, StoreFactory: configStoreFactory,
 			GuardianAlive: configGuardianAlive, GuardianReload: configGuardianReload, GuardianVerify: configGuardianVerify,
 			UCIExecRun: configUCIExecRun, UCIExecOutput: configUCIExecOutput, VerifyTimeout: configVerifyTimeout, VerifyTick: configVerifyTick,
 			RecoverConfig: ar.recoverConfig, SetAuditOutcome: setAuditOutcome,
@@ -228,8 +242,20 @@ func (o opsBridge) registerRecovery(m mx)                          { o.a.oh().Re
 func (o opsBridge) networkChanges(n hh) hh                         { return o.a.oh().NetChanges(n, o.a.oh) }
 func (o opsBridge) snapshotDir() string                            { return dataFile(o.a.life.cfg.DataDir, snapshotDirName) }
 func (o opsBridge) handleSnapshots(w rw, r rq)                     { o.a.oh().Snaps(w, r) }
-func (o opsBridge) handleSnapshotRestore(w rw, r rq)               { o.a.oh().SnapRestore(w, r) }
-func (o opsBridge) handleSQMMode(w rw, r rq)                       { o.a.oh().SQMMode(w, r) }
+func (o opsBridge) handleSnapshotRestore(w rw, r rq) {
+	if isFNOSPlatform(o.a.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持 OpenWrt 配置回滚")
+		return
+	}
+	o.a.oh().SnapRestore(w, r)
+}
+func (o opsBridge) handleSQMMode(w rw, r rq) {
+	if isFNOSPlatform(o.a.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持 SQM 队列控制")
+		return
+	}
+	o.a.oh().SQMMode(w, r)
+}
 func (o opsBridge) applySQM(w rw, r rq, m string, d, u int)        { o.a.oh().SQMApply(w, r, m, d, u) }
 func (o opsBridge) mihomoReq(m, p string, b rd) (hr, error) {
 	return o.a.oh().MReq(o.a.life.ctx, m, p, b)
@@ -252,4 +278,10 @@ func (o opsBridge) handleConntrack(w rw, r rq)                     { o.a.ohWithC
 func (o opsBridge) handleSambaSessions(w rw, r rq)                 { o.a.ohWithClients().Samba(w, r) }
 func (o opsBridge) handleTraceroute(w rw, r rq)                    { o.a.oh().Trace(w, r) }
 func (o opsBridge) handleMDNS(w rw, r rq)                          { o.a.ohWithClients().MDNS(w, r) }
-func (o opsBridge) handleCapture(w rw, r rq)                       { o.a.ohWithClients().Cap(w, r) }
+func (o opsBridge) handleCapture(w rw, r rq) {
+	if isFNOSPlatform(o.a.siteConfig()) && !buildAgentCapabilities(o.a).PacketCapture {
+		writeUnsupportedPlatform(w, "当前主机未安装 tcpdump，不支持抓包")
+		return
+	}
+	o.a.ohWithClients().Cap(w, r)
+}

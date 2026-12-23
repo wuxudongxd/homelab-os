@@ -59,6 +59,7 @@ export interface DockerContainerListProps {
   busy: boolean;
   busyKey: string | null;
   locked: (c: DockerContainer) => boolean;
+  guarded?: (c: DockerContainer) => boolean;
   canStart: (c: DockerContainer) => boolean;
   pendingStop: (id: string) => boolean;
   pendingRestart: (id: string) => boolean;
@@ -72,6 +73,7 @@ export function DockerContainerList({
   busy,
   busyKey,
   locked,
+  guarded,
   canStart,
   pendingStop,
   pendingRestart,
@@ -116,6 +118,16 @@ export function DockerContainerList({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{c.name}</span>
+                      {locked(c) && (
+                        <span className="u5-badge shrink-0 bg-[var(--u5-warn-soft)] text-[var(--u5-warn)]">
+                          {tr("受保护")}
+                        </span>
+                      )}
+                      {!locked(c) && guarded?.(c) && (
+                        <span className="u5-badge shrink-0 bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
+                          {tr("需确认")}
+                        </span>
+                      )}
                       {!running && (
                         <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]">
                           {c.status === "restarting" ? tr("重启中") : tr("已停止")}
@@ -178,7 +190,19 @@ export function DockerContainerList({
                     <div className="flex min-w-0 items-center gap-3">
                       <ContainerLogo name={c.name} image={c.image} size={30} />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-[var(--u5-ink)]">{c.name}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-[var(--u5-ink)]">{c.name}</span>
+                          {locked(c) && (
+                            <span className="u5-badge shrink-0 bg-[var(--u5-warn-soft)] text-[var(--u5-warn)]">
+                              {tr("受保护")}
+                            </span>
+                          )}
+                          {!locked(c) && guarded?.(c) && (
+                            <span className="u5-badge shrink-0 bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
+                              {tr("需确认")}
+                            </span>
+                          )}
+                        </div>
                         <div
                           className="u5-mono block max-w-[340px] truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]"
                           title={c.image}

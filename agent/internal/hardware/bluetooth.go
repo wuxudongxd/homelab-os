@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"homelab-agent/internal/httpx"
+	"homelab-agent/internal/model"
 	"homelab-agent/internal/safeops"
 	"homelab-agent/internal/sysx"
 )
@@ -68,11 +69,13 @@ type BTDevice struct {
 
 // BTSnapshot is the JSON response served for discovered Bluetooth devices.
 type BTSnapshot struct {
-	Available bool        `json:"available"`
-	Reason    string      `json:"reason,omitempty"`
-	ReadAt    time.Time   `json:"readAt"`
-	Gateways  []BTGateway `json:"gateways"`
-	Devices   []BTDevice  `json:"devices"`
+	Available bool                             `json:"available"`
+	Source    string                           `json:"source,omitempty"` // "" (ap-log) | "ha-registry"
+	Reason    string                           `json:"reason,omitempty"`
+	ReadAt    time.Time                        `json:"readAt"`
+	Adapter   *model.BluetoothAdapterTelemetry `json:"adapter,omitempty"`
+	Gateways  []BTGateway                      `json:"gateways"`
+	Devices   []BTDevice                       `json:"devices"`
 }
 
 func (d *BTDevice) seen(at *time.Time) {
@@ -261,6 +264,8 @@ type BluetoothDeps struct {
 	StartWorker   func(fn func())
 	Run           ToolExecFunc
 	SSHArgs       func(script string) []string
+	RegistryOnly  func() bool
+	SysRoot       func() string
 	AliasPath     func() string
 	HADir         func() string
 	ObserveStatus func(available bool)
@@ -366,31 +371,42 @@ func (b *BluetoothStore) Loop(deps BluetoothDeps) {
 			}
 			continue
 		}
+		haDir := ""
+		if deps.HADir != nil {
+			haDir = deps.HADir()
+		}
 		var args []string
 		if deps.SSHArgs != nil {
 			args = deps.SSHArgs(BTTailCmd)
 		}
-		var raw []byte
-		var err error
-		if deps.Run != nil {
-			raw, err = deps.Run(ctx, ToolCmd{Class: "ap-log", Name: "/usr/bin/ssh", Args: args, Timeout: 5 * time.Second, MaxOut: BTLogLimit})
+		registryOnly := (deps.RegistryOnly != nil && deps.RegistryOnly()) ||
+			(deps.SSHArgs != nil && len(args) == 0 && haDir != "")
+		var s BTSnapshot
+		if registryOnly {
+			sysRoot := "/sys"
+			if deps.SysRoot != nil && deps.SysRoot() != "" {
+				sysRoot = deps.SysRoot()
+			}
+			s = ReadHABluetoothInventory(haDir, sysRoot)
 		} else {
-			err = ErrToolUnavailable
-		}
-		s := BTSnapshot{Reason: "蓝牙网关日志不可用"}
-		if err == nil {
-			s = ParseBluetooth(raw)
-			haDir := ""
-			if deps.HADir != nil {
-				haDir = deps.HADir()
+			var raw []byte
+			var err error
+			if deps.Run != nil {
+				raw, err = deps.Run(ctx, ToolCmd{Class: "ap-log", Name: "/usr/bin/ssh", Args: args, Timeout: 5 * time.Second, MaxOut: BTLogLimit})
+			} else {
+				err = ErrToolUnavailable
 			}
-			if s.Available && haDir != "" {
-				AddBluetoothNames(&s, haDir)
+			s = BTSnapshot{Reason: "蓝牙网关日志不可用"}
+			if err == nil {
+				s = ParseBluetooth(raw)
+				if s.Available && haDir != "" {
+					AddBluetoothNames(&s, haDir)
+				}
+			} else if errors.Is(err, ErrToolBusy) {
+				s.Reason = "网关读取繁忙"
+			} else if errors.Is(err, ErrToolTimeout) {
+				s.Reason = "网关读取超时"
 			}
-		} else if errors.Is(err, ErrToolBusy) {
-			s.Reason = "网关读取繁忙"
-		} else if errors.Is(err, ErrToolTimeout) {
-			s.Reason = "网关读取超时"
 		}
 		if ctx.Err() == nil && deps.ObserveStatus != nil {
 			deps.ObserveStatus(s.Available)
@@ -450,6 +466,140 @@ func (b *BluetoothStore) SaveAlias(path, id, alias string) error {
 	}
 	b.aliases = next
 	return nil
+}
+
+// ReadHABluetoothInventory reads Xiaomi/Bluetooth devices directly from Home Assistant
+// .storage registries without AP SSH access. RSSI and Hops are intentionally omitted (nil)
+// so no unmeasured RF telemetry is ever fabricated.
+func ReadHABluetoothInventory(haDir, sysRoot string) BTSnapshot {
+	if sysRoot == "" {
+		sysRoot = "/sys"
+	}
+	adapter := readBluetoothAdapterAt(sysRoot, nil)
+	snap := BTSnapshot{
+		Source:   "ha-registry",
+		Adapter:  adapter,
+		Gateways: []BTGateway{},
+		Devices:  []BTDevice{},
+	}
+	if strings.TrimSpace(haDir) == "" {
+		snap.Reason = "未配置 Home Assistant 设备目录"
+		return snap
+	}
+	root, err := os.OpenRoot(haDir)
+	if err != nil {
+		snap.Reason = "无法读取 Home Assistant 设备目录"
+		return snap
+	}
+	defer root.Close()
+
+	var devices struct {
+		Data struct {
+			Devices []struct {
+				Identifiers [][]string `json:"identifiers"`
+				Connections [][]string `json:"connections"`
+				Name        string     `json:"name"`
+				Model       string     `json:"model"`
+				CustomName  string     `json:"name_by_user"`
+				Area        string     `json:"area_id"`
+				Disabled    string     `json:"disabled_by"`
+			} `json:"devices"`
+		} `json:"data"`
+	}
+	if !registryFile(root, "core.device_registry", 2<<20, &devices) {
+		snap.Reason = "无法解析 Home Assistant 设备注册表"
+		return snap
+	}
+	var areas struct {
+		Data struct {
+			Areas []struct {
+				ID     string `json:"id"`
+				AreaID string `json:"area_id"`
+				Name   string `json:"name"`
+			} `json:"areas"`
+		} `json:"data"`
+	}
+	rooms := make(map[string]string)
+	if registryFile(root, "core.area_registry", 128<<10, &areas) {
+		for _, a := range areas.Data.Areas {
+			key := strings.TrimSpace(a.ID)
+			if key == "" {
+				key = strings.TrimSpace(a.AreaID)
+			}
+			if key != "" {
+				rooms[key] = registryLabel(a.Name)
+			}
+		}
+	}
+	seen := make(map[string]bool)
+	for _, d := range devices.Data.Devices {
+		if d.Disabled != "" {
+			continue
+		}
+		did, devType := extractHABTIdentifier(d.Identifiers)
+		if did == "" || seen[did] {
+			continue
+		}
+		seen[did] = true
+		name := registryLabel(d.CustomName)
+		if name == "" {
+			name = registryLabel(d.Name)
+		}
+		var mac string
+		for _, conn := range d.Connections {
+			if len(conn) == 2 && (conn[0] == "bluetooth" || conn[0] == "mac") && macRegex.MatchString(conn[1]) {
+				mac = strings.ToUpper(conn[1])
+				break
+			}
+		}
+		snap.Devices = append(snap.Devices, BTDevice{
+			BTIdentity: BTIdentity{
+				Name:  name,
+				Room:  rooms[d.Area],
+				Model: registryLabel(d.Model),
+			},
+			DID:  did,
+			Type: devType,
+			MAC:  mac,
+		})
+	}
+	slices.SortFunc(snap.Devices, func(a, b BTDevice) int { return strings.Compare(a.DID, b.DID) })
+	if len(snap.Devices) > 0 || adapter != nil {
+		snap.Available = true
+	} else {
+		snap.Reason = "未发现已注册的蓝牙设备"
+	}
+	return snap
+}
+
+func extractHABTIdentifier(ids [][]string) (did, devType string) {
+	for _, id := range ids {
+		if len(id) != 2 {
+			continue
+		}
+		switch id[0] {
+		case "xiaomi_home":
+			raw, ok := strings.CutPrefix(id[1], "cn_")
+			if !ok {
+				continue
+			}
+			if strings.HasPrefix(raw, "blt_") {
+				cand := strings.ReplaceAll(raw, "_", ".")
+				if btID.MatchString(cand) {
+					return cand, "ble"
+				}
+			}
+			if btID.MatchString(raw) {
+				return raw, "mesh"
+			}
+		case "bluetooth", "bthome", "xiaomi_ble":
+			cand := strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(id[1])), ":", "")
+			if btID.MatchString(cand) {
+				return cand, "ble"
+			}
+		}
+	}
+	return "", ""
 }
 
 // RegisterRoutes mounts the Bluetooth device and alias endpoints onto mux.

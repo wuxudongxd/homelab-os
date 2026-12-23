@@ -19,7 +19,9 @@ import {
   type UIIconProps,
 } from "./KubaiIcons";
 import type { NetworkSnapshot, SnapshotFreshness } from "../../types/network";
+import { useAuthSession } from "../../context/AuthContext";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
+import { useModalDismiss } from "../../hooks/useModalDismiss";
 import { useShellTelemetry } from "../../store/telemetryStore";
 import { GlobalSearch, type SearchTarget } from "../GlobalSearch";
 import { HomeLabBrandH } from "./UniFiPrimitives";
@@ -95,6 +97,96 @@ function HalfMoonIcon({ size = 15 }: { size?: number }) {
       <circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.6" />
       <path d="M10 2.5A7.5 7.5 0 0 1 10 17.5Z" fill="currentColor" />
     </svg>
+  );
+}
+
+function AutheliaUserMenu() {
+  const { authInfo, logout } = useAuthSession();
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useModalDismiss(userMenuOpen, () => setUserMenuOpen(false));
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [userMenuOpen]);
+
+  const ssoUserLabel =
+    authInfo?.authMode === "authelia" ? authInfo.displayName || authInfo.user || "" : "";
+  if (!ssoUserLabel || !authInfo) return null;
+  const ssoInitial = ssoUserLabel.trim().slice(0, 1).toUpperCase();
+
+  return (
+    <div ref={userMenuRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setUserMenuOpen((v) => !v)}
+        aria-expanded={userMenuOpen}
+        aria-haspopup="menu"
+        className="u5-btn u5-btn-ghost !h-7 gap-1.5 px-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]"
+        title={authInfo.user || ssoUserLabel}
+      >
+        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--u5-hover)] text-[length:var(--u5-fs-xs)] font-semibold text-[var(--u5-ink-2)]">
+          {ssoInitial}
+        </span>
+        <span className="max-w-[96px] truncate">{ssoUserLabel}</span>
+      </button>
+      {userMenuOpen && (
+        <div
+          role="menu"
+          className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 rounded-[var(--u5-r-md)] border border-[var(--u5-border)] bg-[var(--u5-surface)] p-3 shadow-[var(--u5-shadow-modal)]"
+        >
+          <div className="min-w-0">
+            <div className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
+              {authInfo.displayName || authInfo.user}
+            </div>
+            {authInfo.user && authInfo.displayName && authInfo.displayName !== authInfo.user && (
+              <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                @{authInfo.user}
+              </div>
+            )}
+            {authInfo.email && (
+              <div className="truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                {authInfo.email}
+              </div>
+            )}
+            {authInfo.groups && authInfo.groups.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {authInfo.groups.map((grp) => (
+                  <span
+                    key={grp}
+                    className="u5-badge bg-[var(--u5-hover)] text-[var(--u5-ink-2)]"
+                  >
+                    {grp}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="my-2.5 border-t border-[var(--u5-hairline)]" />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={loggingOut}
+            onClick={() => {
+              setLoggingOut(true);
+              void logout().finally(() => setLoggingOut(false));
+            }}
+            className="u5-btn u5-btn-danger w-full justify-center"
+          >
+            {loggingOut ? tr("正在退出…") : tr("退出登录")}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -193,6 +285,8 @@ export function UniFiShell({
       ? snap.systemEvents.filter((e) => e.severity === "warning" || e.severity === "critical").length
       : shellTelemetry.unreadAlarms);
   const resolvedFreshness: SnapshotFreshness = freshness ?? (snap ? snap.freshness : shellTelemetry.freshness);
+  const isFnos = (snap?.platformMode ?? shellTelemetry.platformMode) === "fnos-linux";
+  const settingsTitle = isFnos ? tr("系统设置") : tr("网关设置");
   const freshnessBanner =
     !liveOffline && !pausedForSpeed && (!live || resolvedFreshness === "paused" || resolvedFreshness === "stale")
       ? !live || resolvedFreshness === "paused"
@@ -275,6 +369,8 @@ export function UniFiShell({
           >
             <HalfMoonIcon size={15.5} />
           </button>
+
+          <AutheliaUserMenu />
         </div>
       </header>
       )}
@@ -282,7 +378,9 @@ export function UniFiShell({
       {/* Offline Banner */}
       {liveOffline && (
         <div className="shrink-0 bg-[var(--u5-warn-soft)] px-4 py-1.5 text-center text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-warn)]">
-          {tr("与主路由的实时遥测暂时中断，正在自动重连...")}
+          {isFnos
+            ? tr("与服务器的实时遥测暂时中断，正在自动重连...")
+            : tr("与主路由的实时遥测暂时中断，正在自动重连...")}
         </div>
       )}
 
@@ -353,8 +451,8 @@ export function UniFiShell({
           <button
             type="button"
             onClick={() => onSelectModule("settings")}
-            title={tr("网关设置")}
-            aria-label={tr("网关设置")}
+            title={settingsTitle}
+            aria-label={settingsTitle}
             aria-current={activeModule === "settings" ? "page" : undefined}
             className={`u5-rail-btn ${activeModule === "settings" ? "on" : ""}`}
           >

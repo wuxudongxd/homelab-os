@@ -5,13 +5,98 @@ import (
 	"homelab-agent/internal/config"
 	"homelab-agent/internal/guardian"
 	hw "homelab-agent/internal/hardware"
+	"homelab-agent/internal/httpx"
+	"homelab-agent/internal/model"
+	"homelab-agent/internal/platform"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+var (
+	hostCapOnce       sync.Once
+	hostCapBase       platform.CapabilitySignals
+	hostCapDockerSock bool
+)
+
+func isFNOSPlatform(site *config.SiteConfig) bool {
+	if site != nil && site.IsFNOS() {
+		return true
+	}
+	return activePlatformRuntime().IsFNOS()
+}
+
+func writeUnsupportedPlatform(w http.ResponseWriter, msg string) {
+	if msg == "" {
+		msg = "当前主机平台不支持该功能"
+	}
+	writeAPIError(w, http.StatusNotImplemented, httpx.CodeUnsupportedPlatform, msg)
+}
+
+func cachedHostCapSignals(site *config.SiteConfig) (platform.CapabilitySignals, bool) {
+	hostCapOnce.Do(func() {
+		hostCapBase = platform.ProbeHostSignals(nil)
+		_, err := os.Stat("/var/run/docker.sock")
+		hostCapDockerSock = err == nil
+	})
+	sig := hostCapBase
+	if site != nil {
+		sig.CaddyConfigured = strings.TrimSpace(site.CaddyfilePath) != ""
+		sig.TailscaleConfigured = strings.TrimSpace(site.TailscaleContainer) != "" || hostCapBase.TailscaleConfigured
+		sig.HasHABluetooth = strings.TrimSpace(site.HAStorageDir()) != ""
+	}
+	return sig, hostCapDockerSock
+}
+
+func buildAgentCapabilities(a *Agent) platform.PlatformCapabilities {
+	site := a.siteConfig()
+	rt := activePlatformRuntime()
+	if site != nil && site.IsFNOS() && !rt.IsFNOS() {
+		rt.Mode = platform.ModeFNOSLinux
+		rt.ChassisProfile = platform.ChassisBeelinkEQ13
+		rt.TopologyMode = platform.TopologyDualNode
+		rt.OpenWrtRouter = false
+	}
+	_, miwifiAuthOK, _ := miwifiCapabilitySignals(site)
+	sig, hasDockerSock := cachedHostCapSignals(site)
+	sig.MiWiFiAuthOK = miwifiAuthOK
+	sig.FanAvailable = a.sub.fan != nil && a.sub.fan.Available()
+	sig.HasRotationalDisk = hw.HasAnyRotationalDisk(site)
+	a.mihomo.mu.Lock()
+	sig.MihomoRuleProviders = len(a.mihomo.ruleProvs) > 0
+	a.mihomo.mu.Unlock()
+	a.cache.mu.RLock()
+	hasDocker := len(a.cache.cachedDocker) > 0
+	a.cache.mu.RUnlock()
+	sig.DockerAvailable = hasDocker || hasDockerSock
+	sig.HasBluetoothRSSI = !rt.IsFNOS()
+	return platform.BuildCapabilities(rt, site, sig)
+}
+
+func applyFNOSGatewaySystem(sys *SystemTelemetry, gwRouter *model.GatewayRouterTelemetry) {
+	if gwRouter == nil {
+		return
+	}
+	if sys.WanIP == "" && gwRouter.WANIP != "" {
+		sys.WanIP = gwRouter.WANIP
+	}
+	if gwRouter.WANProto != "" {
+		sys.WanProto = gwRouter.WANProto
+	}
+	if gwRouter.WANGateway != "" {
+		sys.WanGateway = gwRouter.WANGateway
+	}
+	if gwRouter.WANDownMbps != nil {
+		sys.WanDownMbps = gwRouter.WANDownMbps
+	}
+	if gwRouter.WANUpMbps != nil {
+		sys.WanUpMbps = gwRouter.WANUpMbps
+	}
+}
 
 func acceptsGzip(r *http.Request) bool {
 	ae := r.Header.Get("Accept-Encoding")
@@ -104,11 +189,16 @@ func (a *Agent) observeClients() {
 }
 
 func (a *Agent) publishTelemetryLocked() {
+	site := a.siteConfig()
+	isFNOS := isFNOSPlatform(site)
+	if isFNOS {
+		syncMiWiFiUIActive(a.uiActive())
+	}
 	ct := a.conntrack()
 	ioRates, sataAwake := (hwBridge{a}).sampleDiskIO()
-	_, sataDev := hw.TrackedBlockDevices(a.siteConfig())
+	_, sataDev := hw.TrackedBlockDevices(site)
 	sataTemp := 0.0
-	if sataAwake {
+	if !isFNOS && sataAwake && sataDev != "" {
 		sataTemp = hw.ReadSataDriveTempC(sataDev)
 	}
 	a.cache.mu.RLock()
@@ -129,12 +219,15 @@ func (a *Agent) publishTelemetryLocked() {
 	disks := make([]DiskTelemetry, len(cachedDisks))
 	copy(disks, cachedDisks)
 	for i := range disks {
-		k := blockKeyForDevice(disks[i].Device)
+		k := disks[i].PhysicalDev
+		if k == "" {
+			k = blockKeyForDevice(disks[i].Device)
+		}
 		disks[i].ReadMBs, disks[i].WriteMBs = nil, nil
 		if r, ok := ioRates[k]; ok {
 			disks[i].ReadMBs, disks[i].WriteMBs = &r.ReadMBs, &r.WriteMBs
 		}
-		if k == sataDev && sataAwake {
+		if !isFNOS && disks[i].DriveBus != "nvme" && k == sataDev && sataAwake {
 			disks[i].State = "active"
 			if sataTemp > 0 {
 				disks[i].TempC = sataTemp
@@ -144,18 +237,29 @@ func (a *Agent) publishTelemetryLocked() {
 	if dockers == nil {
 		dockers = []DockerTelemetry{}
 	}
-	dockers = describeContainers(a.siteConfig(), dockers)
-	sys.ConntrackCount = conntrackCountPtr(ct)
+	dockers = describeContainers(site, dockers)
+	var gwRouter *model.GatewayRouterTelemetry
+	if isFNOS {
+		sys.ConntrackCount = nil
+		gwRouter = buildGatewayRouterTelemetry(site)
+		applyFNOSGatewaySystem(&sys, gwRouter)
+	} else {
+		sys.ConntrackCount = conntrackCountPtr(ct)
+	}
 	a.rates.mu.Lock()
 	sys.WanLatencyMs, sys.WanHopMs = a.rates.wanLatencies(time.Now())
-	sys.WanOnline = sys.WanIP != "" && !a.rates.lineDown(time.Now())
+	if isFNOS {
+		sys.WanOnline = (sys.WanIP != "" || (gwRouter != nil && gwRouter.Online) || (!a.rates.wanProbeAt.IsZero() && a.rates.wanProbeOnline)) && !a.rates.lineDown(time.Now())
+	} else {
+		sys.WanOnline = sys.WanIP != "" && !a.rates.lineDown(time.Now())
+	}
 	wanRates := append([]RateSample(nil), a.rates.wanRates...)
 	wanHours := append([]WANHour(nil), a.rates.wanHours...)
 	a.rates.mu.Unlock()
 	// readSystem also runs during idle audits. Sample hardware only for an
 	// active UI, including the first cache miss after waking up.
 	if a.uiActive() {
-		sys.HardwareIO = a.sub.hardware.readHardwareIO(a.siteConfig())
+		sys.HardwareIO = a.sub.hardware.readHardwareIO(site)
 		if a.sub.fan != nil {
 			sys.Fan = a.sub.fan.Read()
 			if sys.Fan.Available {
@@ -164,6 +268,12 @@ func (a *Agent) publishTelemetryLocked() {
 			} else {
 				sys.FanRPM = nil
 			}
+		}
+	}
+	if isFNOS && (a.sub.fan == nil || !a.sub.fan.Available()) {
+		sys.FanRPM = nil
+		if sys.Fan == nil {
+			sys.Fan = &model.FanTelemetry{Available: false}
 		}
 	}
 	var mihomo MihomoTelemetry
@@ -183,17 +293,21 @@ func (a *Agent) publishTelemetryLocked() {
 	a.wireless.mu.Lock()
 	radios := append([]RadioTelemetry(nil), a.wireless.cachedRadios...)
 	a.wireless.mu.Unlock()
+	caps := buildAgentCapabilities(a)
 	snap := TelemetrySnapshot{
+		PlatformMode:   caps.PlatformMode,
+		Capabilities:   &caps,
+		GatewayRouter:  gwRouter,
 		Mode:           "live",
 		Timestamp:      time.Now().UnixMilli(),
-		APNodes:        buildAPNodesTelemetry(a.siteConfig(), clients, ports, radios),
+		APNodes:        buildAPNodesTelemetry(site, clients, ports, radios),
 		System:         sys,
 		Ports:          ports,
 		Disks:          disks,
 		Clients:        clients,
 		Docker:         dockers,
-		PrivateDomains: a.siteConfig().PrivateDomains,
-		ProxyView:      &a.siteConfig().ProxyView,
+		PrivateDomains: site.PrivateDomains,
+		ProxyView:      &site.ProxyView,
 		Mihomo:         mihomo,
 		Tailscale:      ts,
 		Services:       svcs,
@@ -424,10 +538,11 @@ func (a *Agent) refreshAsyncMetrics() {
 	go func() {
 		defer recoverTask("async.host")
 		defer wg.Done()
-		ts = readTailscaleLive()
+		site := a.siteConfig()
+		ts = readTailscaleLiveFor(a.life.dockerClient, site)
 		svcs = readHostServices()
 		sqm = readSQMConfig()
-		if needSataCheck {
+		if needSataCheck && !(isFNOSPlatform(site) && !hw.HasAnyRotationalDisk(site)) {
 			sataPower = readSataPowerState()
 		}
 		disks = (hwBridge{a}).readDisks()
@@ -651,6 +766,9 @@ func describeContainers(site *config.SiteConfig, list []DockerTelemetry) []Docke
 	for i, c := range list {
 		info := site.Container(c.Name)
 		c.Role, c.WebURL = info.Role, info.WebURL
+		if p := site.DockerContainerProtection(c.Name); p != "" {
+			c.Protection = p
+		}
 		out[i] = c
 	}
 	return out

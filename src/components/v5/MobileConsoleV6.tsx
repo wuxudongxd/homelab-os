@@ -18,7 +18,9 @@ import {
   IconWifi as Wifi,
 } from "./KubaiIcons";
 import type { NetworkSnapshot } from "../../types/network";
-import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
+import { shallowEqual, useCapabilities, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
+import { hasDevicePolicyRules, isFnosMode, resolveCapabilities } from "../../engine/capabilities.ts";
+import { useAuthSession } from "../../context/AuthContext";
 import { MobileGlassHeader } from "./UniFiPrimitives";
 
 function isAbortError(err: unknown): boolean {
@@ -26,6 +28,8 @@ function isAbortError(err: unknown): boolean {
 }
 
 const selectConsoleSlice = (s: TelemetryState) => ({
+  platformMode: s.snap.platformMode,
+  capabilities: s.snap.capabilities,
   ports: s.snap.ports,
   docker: s.snap.docker,
   tempC: s.snap.router.tempC,
@@ -65,8 +69,13 @@ export function recoveryLabel(data: { pending?: boolean; manual?: boolean; resto
 
 export function RecoveryStatus() {
   const live = React.useContext(LiveRefresh);
+  const caps = useCapabilities();
   const [alertText, setAlertText] = React.useState<string | null>(null);
   React.useEffect(() => {
+    if (!caps.safeOpsRecovery) {
+      setAlertText(null);
+      return;
+    }
     let controller: AbortController | undefined;
     const refresh = async () => {
       controller?.abort();
@@ -102,8 +111,8 @@ export function RecoveryStatus() {
       15000,
       live,
     );
-  }, [live]);
-  if (!alertText) return null;
+  }, [live, caps.safeOpsRecovery]);
+  if (!caps.safeOpsRecovery || !alertText) return null;
   return <span role="status" className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-warn)]">SafeOps {alertText}</span>;
 }
 
@@ -122,6 +131,17 @@ interface ConsoleListRow {
  */
 export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsoleV6Props) {
   const storeSlice = useTelemetrySlice(selectConsoleSlice, shallowEqual);
+  const { authInfo, logout } = useAuthSession();
+  const [armedLogout, setArmedLogout] = React.useState(false);
+  const [loggingOut, setLoggingOut] = React.useState(false);
+  React.useEffect(() => {
+    if (!armedLogout) return;
+    const t = window.setTimeout(() => setArmedLogout(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [armedLogout]);
+  const platformMode = snap ? snap.platformMode : storeSlice.platformMode;
+  const caps = resolveCapabilities(snap ?? { capabilities: storeSlice.capabilities, platformMode });
+  const fnos = isFnosMode(caps);
   const ports = snap ? snap.ports : storeSlice.ports;
   const docker = snap ? snap.docker : storeSlice.docker;
   const tempC = snap ? snap.router.tempC : storeSlice.tempC;
@@ -182,20 +202,30 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
     },
   ];
 
-  const securityRows: ConsoleListRow[] = [
-    {
+  const securityRows: ConsoleListRow[] = [];
+  if (hasDevicePolicyRules(caps)) {
+    securityRows.push({
       dest: "policy-device",
       title: tr("设备限速与排期"),
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <Clock size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-    {
+    });
+  } else if (caps.devicePause) {
+    securityRows.push({
+      dest: "policy-device",
+      title: tr("设备上网管控"),
+      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
+      icon: <ShieldCheck size={17} strokeWidth={1.85} variant="line-duo" />,
+    });
+  }
+  if (caps.zoneFirewall) {
+    securityRows.push({
       dest: "policy-zones",
       title: tr("安全域与防火墙"),
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <ShieldCheck size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-  ];
+    });
+  }
 
   const serviceRows: ConsoleListRow[] = [
     {
@@ -282,7 +312,7 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
               <div className="flex h-8 w-8 items-center justify-center rounded-[var(--u5-r-ctrl)] bg-[var(--u5-surface)] text-[var(--u5-warn)]">
                 <Bell size={17} strokeWidth={1.9} />
               </div>
-              <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{tr("网关告警")}</span>
+              <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{fnos ? tr("系统告警") : tr("网关告警")}</span>
             </div>
             <span className="u5-mono inline-flex items-center gap-1 text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-warn)]">
               <span>{tr("{0} 条待处理", resolvedUnreadAlarms)}</span>
@@ -314,8 +344,40 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
         </section>
       </div>
 
-      {renderGroup(tr("安全与管控"), securityRows)}
+      {securityRows.length > 0 && renderGroup(tr("安全与管控"), securityRows)}
       {renderGroup(tr("服务与系统"), serviceRows)}
+
+      {authInfo?.authMode === "authelia" && authInfo.authenticated && (
+        <section className="flex flex-col gap-2">
+          <h2 className="px-1 text-[length:var(--u5-fs-sm)] font-medium tracking-wide text-[var(--u5-ink-3)]">{tr("账号与认证")}</h2>
+          <div className="u5-m-card flex min-h-[56px] items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <div className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
+                {authInfo.displayName || authInfo.user}
+              </div>
+              <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                {tr("Authelia 统一认证")}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={() => {
+                if (!armedLogout) {
+                  setArmedLogout(true);
+                  return;
+                }
+                setArmedLogout(false);
+                setLoggingOut(true);
+                void logout().finally(() => setLoggingOut(false));
+              }}
+              className={`u5-btn shrink-0 ${armedLogout ? "u5-btn-danger" : "u5-btn-secondary"}`}
+            >
+              {loggingOut ? tr("退出中…") : armedLogout ? tr("确认退出") : tr("退出登录")}
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

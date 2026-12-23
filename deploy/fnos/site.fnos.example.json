@@ -1,0 +1,115 @@
+{
+  "platformMode": "fnos-linux",
+  "hostName": "Beelink EQ13 (fnOS)",
+  "routerLabel": "Main Router 2.5G",
+  "gatewayIp": "192.0.2.1",
+  "hostIp": "192.0.2.201",
+  "lanSubnet": "192.0.2.0/24",
+  "lanInterface": "enp2s0-ovs",
+  "modemIp": "192.0.2.254",
+  "allowedHosts": ["homelab.example"],
+  "privateDomains": ["home.example"],
+  "protectedDomains": ["homelab.example", "auth.example", "nas.example"],
+  "trustedProxyIps": ["127.0.0.1/32", "::1/128", "192.0.2.2/32"],
+  "auth": {
+    "mode": "authelia",
+    "autheliaLogoutUrl": "https://auth.example/logout",
+    "requiredGroups": ["admins"],
+    "proxySecretEnv": "HOMELAB_PROXY_SECRET"
+  },
+  "miwifi": {
+    "enabled": true,
+    "baseUrl": "http://192.0.2.1",
+    "username": "admin",
+    "routerName": "Main Router",
+    "routerModel": "Router 2.5G",
+    "passwordEnv": "MIWIFI_PASSWORD",
+    "pollIntervalSec": 4,
+    "wanRatePollSec": 2
+  },
+  "mihomo": {
+    "baseUrl": "http://127.0.0.1:9090",
+    "configPath": "/vol1/1000/Docker/mihomo/config.yaml",
+    "mixedProxyUrl": "http://127.0.0.1:7890",
+    "containerName": "mihomo"
+  },
+  "caddyfilePath": "/vol1/1000/Docker/Gateway/caddy/Caddyfile",
+  "tailscaleContainer": "gateway-tailscale",
+  "dockerProtection": {
+    "locked": ["gateway-caddy", "gateway-tailscale", "gateway-authelia", "gateway-redis", "gateway-dns"],
+    "guarded": ["homeassistant", "mihomo", "gateway-relay", "openlist", "homepage"]
+  },
+  "physicalPorts": [
+    { "id": "enp1s0", "label": "LAN 1 (2.5G)", "role": "LAN" },
+    { "id": "enp2s0", "label": "LAN 2 (2.5G)", "role": "UPLINK", "connectedTo": "Main Router 2.5G" }
+  ],
+  "storageMounts": {
+    "primaryMount": "/vol1",
+    "secondaryMount": "/vol2",
+    "routerDataDir": "/vol1/1000/Docker/HomeLabOS"
+  },
+  "storageVolumes": [
+    { "id": "vol1", "smartId": "vol1", "label": "Volume 1 (NVMe 0)", "mount": "/vol1", "filesystem": "btrfs", "role": "Docker & App Data" },
+    { "id": "vol2", "smartId": "vol2", "label": "Volume 2 (NVMe 1)", "mount": "/vol2", "filesystem": "btrfs", "role": "Media & Archive" },
+    { "id": "sys", "smartId": "vol1", "label": "OS Root", "mount": "/", "filesystem": "ext4", "role": "Debian / fnOS System", "system": true }
+  ],
+  "driveRoots": [
+    {
+      "key": "vol1",
+      "label": "Volume 1",
+      "subtitle": "NVMe 0 · Btrfs",
+      "path": "/vol1/1000",
+      "mountPoint": "/vol1",
+      "filesystem": "btrfs",
+      "requireMount": true,
+      "protectedPaths": ["Docker", ".@#local"]
+    },
+    {
+      "key": "vol2",
+      "label": "Volume 2",
+      "subtitle": "NVMe 1 · Btrfs",
+      "path": "/vol2/1000",
+      "mountPoint": "/vol2",
+      "filesystem": "btrfs",
+      "requireMount": true,
+      "protectedPaths": [".@#local"]
+    }
+  ],
+  "haRecorderDb": "/vol1/1000/Docker/HomeAssistant/config/home-assistant_v2.db",
+  "haStorageDir": "/vol1/1000/Docker/HomeAssistant/config/.storage",
+  "apNodes": [
+    {
+      "id": "router-main",
+      "name": "Main Router 2.5G",
+      "model": "Router 2.5G",
+      "ip": "192.0.2.1",
+      "mac": "02:00:00:00:00:01",
+      "isMesh": false,
+      "location": "Main",
+      "uplinkNode": "modem",
+      "uplinkBand": "wired"
+    }
+  ],
+  "infraMacs": [
+    "02:00:00:00:00:01",
+    "02:00:00:00:00:02"
+  ],
+  "systemdServices": [
+    { "unit": "docker.service", "id": "docker", "name": "Docker Engine", "allowRestart": false, "allowStop": false },
+    { "unit": "smbd.service", "id": "smbd", "name": "Samba File Sharing", "allowRestart": true, "allowStop": false },
+    { "unit": "nmbd.service", "id": "nmbd", "name": "NetBIOS Name Service", "allowRestart": true, "allowStop": false },
+    { "unit": "ssh.service", "id": "ssh", "name": "OpenSSH", "allowRestart": false, "allowStop": false },
+    { "unit": "ovs-vswitchd.service", "id": "ovs-vswitchd", "name": "Open vSwitch", "allowRestart": false, "allowStop": false },
+    { "unit": "trim_main.service", "id": "trim_main", "name": "fnOS Core", "allowRestart": false, "allowStop": false },
+    { "unit": "cron.service", "id": "cron", "name": "System Cron", "allowRestart": true, "allowStop": false }
+  ],
+  "probeTargets": {
+    "localDns": "192.0.2.1:53",
+    "pingHosts": ["192.0.2.53"],
+    "proxyGroups": ["GLOBAL"]
+  },
+  "containers": {
+    "gateway-authelia": { "role": "Authelia SSO", "webUrl": "https://auth.example" },
+    "homeassistant": { "role": "Home Assistant", "webUrl": "https://ha.example" }
+  }
+}

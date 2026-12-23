@@ -44,6 +44,7 @@ export function FlowTree({
   bandFilter,
   query,
   onSelectClient,
+  onOpenHardware,
   spotlightId,
   onSpotlight,
   showOnline = true,
@@ -56,6 +57,7 @@ export function FlowTree({
   bandFilter: "all" | "wired" | "5g" | "2.4g" | "iot";
   query: string;
   onSelectClient: (clientId: string) => void;
+  onOpenHardware?: () => void;
   spotlightId?: string | null;
   onSpotlight?: (clientId: string | null) => void;
   showOnline?: boolean;
@@ -222,7 +224,7 @@ export function FlowTree({
     if (!width) return;
     userPositioned.current = false;
     const next = fitTree(width, height, canvasW, canvasH, manual || (!narrow && !anchor.current));
-    const target = nodesRef.current.find((n) => n.collapsibleKey === anchor.current) ?? nodesRef.current.find((n) => n.kind === "gateway");
+    const target = nodesRef.current.find((n) => n.collapsibleKey === anchor.current) ?? nodesRef.current.find((n) => n.id === "gateway");
     anchor.current = null;
     moveTo(next, !manual && target && canvasW * next > width - 24 ? target.x : canvasW / 2, !manual && target && canvasH * next > height - 24 ? target.y : canvasH / 2);
   }, [canvasH, canvasW, moveTo, narrow, viewport]);
@@ -265,11 +267,11 @@ export function FlowTree({
           <div ref={stageRef} style={{ width: Math.round(canvasW * zoom), height: Math.round(canvasH * zoom) }} className="relative">
             <div style={{ width: canvasW, height: canvasH, transform: `scale(${zoom})`, transformOrigin: "top left" }} className="relative">
               <TopologyCanvasView edges={edges} canvasW={canvasW} canvasH={canvasH} animating orientation={orientation} spotEdges={spot ? spot.edges : null} />
-              <TopologyNodeOverlay nodes={nodes} ports={snap.ports} collapsed={collapsed} forceExpandSsids={forceExpandSsids} narrow={narrow} orientation={orientation} zoom={zoom} spotlightId={spotlightId} spot={spot} onToggleCollapse={toggleCollapse} onSpotlight={onSpotlight} onSelectClient={onSelectClient} />
+              <TopologyNodeOverlay nodes={nodes} ports={snap.ports} collapsed={collapsed} forceExpandSsids={forceExpandSsids} narrow={narrow} orientation={orientation} zoom={zoom} spotlightId={spotlightId} spot={spot} onToggleCollapse={toggleCollapse} onSpotlight={onSpotlight} onSelectClient={onSelectClient} onOpenHardware={onOpenHardware} />
             </div>
           </div>
         </div>
-        {spotlightId && <TopologySpotlightBar spotlightId={spotlightId} spot={spot} onSelectClient={onSelectClient} onDismiss={() => onSpotlight?.(null)} />}
+        {spotlightId && <TopologySpotlightBar spotlightId={spotlightId} spot={spot} onSelectClient={onSelectClient} onOpenHardware={onOpenHardware} onDismiss={() => onSpotlight?.(null)} />}
       </div>
         <div className="absolute bottom-4 left-4 z-20">
           <TopologyControls zoom={zoom} orientation={orientation} onOrientationChange={setOrientation} onZoomByButton={zoomByButton} onFitView={() => handleFitView(true)} />

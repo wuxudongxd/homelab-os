@@ -14,6 +14,9 @@ export type TopologySubTab = "flow" | "floorplan";
 const BASE_SNAP = createLiveBaseSnapshot();
 
 const selectTopologySlice = (s: TelemetryState) => ({
+  platformMode: s.snap.platformMode,
+  capabilities: s.snap.capabilities,
+  gatewayRouter: s.snap.gatewayRouter,
   router: s.snap.router,
   apNodes: s.snap.apNodes,
   clients: s.snap.clients,
@@ -28,6 +31,7 @@ interface TopologyV5Props {
   subTab: TopologySubTab;
   onSubTabChange: (tab: TopologySubTab) => void;
   onSelectClient: (id: string) => void;
+  onOpenHardware?: () => void;
 }
 
 type ScopeFilter = "all" | "wired" | "5g" | "2.4g" | "iot" | `ap:${string}`;
@@ -43,7 +47,7 @@ function isApInfra(c: ClientDevice): boolean {
  *   live flowing throughput particles, auto-fit viewport, default hand-pan + trackpad pinch zoom.
  * - Pairs with the 6.0 UniFi 11 left filter sidebar (grouping toggle, band scope, dual Online/Offline checkboxes, search).
  */
-export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectClient }: TopologyV5Props) {
+export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectClient, onOpenHardware }: TopologyV5Props) {
   const storeSlice = useTelemetrySlice(selectTopologySlice, shallowEqual);
   const snap = useMemo<NetworkSnapshot>(
     () => snapProp ?? { ...BASE_SNAP, ...storeSlice },
@@ -233,6 +237,7 @@ export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectCli
               showOffline={showOffline}
               onlyActiveRate={onlyActiveRate}
               onSelectClient={onSelectClient}
+              onOpenHardware={onOpenHardware}
             />
           </div>
         </div>
@@ -245,6 +250,7 @@ export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectCli
             bandFilter="all"
             query=""
             onSelectClient={onSelectClient}
+            onOpenHardware={onOpenHardware}
           />
         </div>
       )}

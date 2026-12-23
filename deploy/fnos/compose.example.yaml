@@ -1,0 +1,52 @@
+services:
+  homelab-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: homelab-agent-fnos:local
+    container_name: homelab-agent
+    network_mode: host
+    restart: unless-stopped
+    env_file:
+      - ./agent.env
+    environment:
+      - TZ=Asia/Shanghai
+      - HOMELAB_ROUTER_MODE=1
+      - GOMEMLIMIT=160MiB
+      - GOGC=50
+      - GOMAXPROCS=2
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/nvme0:/dev/nvme0
+      - /dev/nvme1:/dev/nvme1
+      - /dev/nvme0n1:/dev/nvme0n1
+      - /dev/nvme1n1:/dev/nvme1n1
+    volumes:
+      - /vol1/1000/Docker/HomeLabOS/bin/homelab-agent:/usr/local/bin/homelab-agent:ro
+      - /vol1/1000/Docker/HomeLabOS/dist:/app/dist:ro
+      - /vol1/1000:/vol1/1000
+      - /vol2/1000:/vol2/1000
+      - /var/log:/host-root:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /sys:/sys:ro
+      - /sys/devices/virtual/powercap:/sys/devices/virtual/powercap:ro
+      - /etc/os-release:/etc/os-release:ro
+      - /etc/samba:/etc/samba:ro
+      - /etc/cron.d:/etc/cron.d:ro
+    mem_limit: 512m
+    cpus: "1.5"
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4180/api/v1/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s

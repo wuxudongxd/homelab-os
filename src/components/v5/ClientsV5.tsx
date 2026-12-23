@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AliasForm } from "./AliasForm";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import type { AuditWindow } from "../../features/clients/useClientLogs";
+import { hasDevicePolicyRules, resolveCapabilities } from "../../engine/capabilities";
 import { createLiveBaseSnapshot } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
@@ -35,6 +36,9 @@ interface ClientsV5Props {
 const BASE_SNAP = createLiveBaseSnapshot();
 
 const selectClientsSlice = (s: TelemetryState) => ({
+  platformMode: s.snap.platformMode,
+  capabilities: s.snap.capabilities,
+  gatewayRouter: s.snap.gatewayRouter,
   clients: s.snap.clients,
   apNodes: s.snap.apNodes,
   ports: s.snap.ports,
@@ -65,6 +69,9 @@ export function ClientsV5({
     () =>
       snapProp ?? {
         ...BASE_SNAP,
+        platformMode: storeSlice.platformMode,
+        capabilities: storeSlice.capabilities,
+        gatewayRouter: storeSlice.gatewayRouter,
         clients: storeSlice.clients,
         apNodes: storeSlice.apNodes,
         ports: storeSlice.ports,
@@ -77,6 +84,8 @@ export function ClientsV5({
       },
     [snapProp, storeSlice],
   );
+  const caps = resolveCapabilities(snap);
+  const supportsDeviceRules = hasDevicePolicyRules(caps);
   const compact = useCompactLayout();
   const [editingAlias, setEditingAlias] = useState(false);
   const [modalTab, setModalTab] = useState<ClientModalTab>("overview");
@@ -87,7 +96,7 @@ export function ClientsV5({
     setModalTab("overview");
   }, [selectedClientId]);
 
-  const policies = useDevicePolicies(subTab === "list");
+  const policies = useDevicePolicies(subTab === "list" && supportsDeviceRules);
   const control = useControlStatus();
   const managedMacs = useMemo(() => {
     const macs = managedDevices(policies.data?.devices ?? []);
@@ -166,12 +175,14 @@ export function ClientsV5({
             />
           }
           detailPolicySlot={
-            <DetailPolicy
-              key={"policy-" + activeClient.mac}
-              client={activeClient}
-              source={policies}
-              onOpenPolicy={onOpenPolicy}
-            />
+            supportsDeviceRules ? (
+              <DetailPolicy
+                key={"policy-" + activeClient.mac}
+                client={activeClient}
+                source={policies}
+                onOpenPolicy={onOpenPolicy}
+              />
+            ) : null
           }
           modalTab={modalTab}
           tpWindow={tpWindow}

@@ -21,6 +21,7 @@ export interface DockerContainerDetailProps {
   busy: boolean;
   actionError: string;
   locked: (c: DockerContainer) => boolean;
+  guarded?: (c: DockerContainer) => boolean;
   canStart: (c: DockerContainer) => boolean;
   pendingStop: (id: string) => boolean;
   pendingRestart: (id: string) => boolean;
@@ -34,6 +35,7 @@ export function DockerContainerDetail({
   busy,
   actionError,
   locked,
+  guarded,
   canStart,
   pendingStop,
   pendingRestart,
@@ -137,6 +139,9 @@ export function DockerContainerDetail({
                 )}
                 {locked(active) && !canStart(active) && (
                   <p className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{tr("管理入口受保护，停止和重启已禁用")}</p>
+                )}
+                {!locked(active) && guarded?.(active) && (
+                  <p className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{tr("核心服务受保护，停止或重启需二次确认")}</p>
                 )}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   <div className="u5-tile-soft p-3">

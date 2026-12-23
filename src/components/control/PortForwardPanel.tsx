@@ -47,8 +47,8 @@ function isPrivateLanHostIp(ip: string): boolean {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
-/** Firewall WAN-to-LAN port forwarding rules (UCI firewall.@redirect). */
-export function PortForwardPanel({ clients }: { clients: ClientDevice[] }) {
+/** Firewall WAN-to-LAN port forwarding rules (UCI firewall.@redirect or companion router read-only view). */
+export function PortForwardPanel({ clients, writable = true }: { clients: ClientDevice[]; writable?: boolean }) {
   const [rules, setRules] = useState<PortForwardRule[] | null>(null);
   const [status, setStatus] = useState<{ loading: boolean; busy: boolean; msg: { tone: "ok" | "err"; text: string } | null }>({
     loading: false,
@@ -195,19 +195,22 @@ export function PortForwardPanel({ clients }: { clients: ClientDevice[] }) {
         <div className="flex items-center gap-2">
           <h3 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">{tr("端口转发")}</h3>
           {rules && <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("{0} 条", rules.length)}</span>}
+          {!writable && <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]">{tr("只读")}</span>}
         </div>
         <div className="flex items-center gap-1.5">
-          <Button
-            variant={ui.openForm ? "secondary" : "secondary"}
-            disabled={status.busy}
-            onClick={() => {
-              setUi((prev) => ({ ...prev, openForm: !prev.openForm }));
-              setStatus((prev) => ({ ...prev, msg: null }));
-            }}
-          >
-            <Plus size={12} />
-            <span>{ui.openForm ? tr("收起") : tr("新增")}</span>
-          </Button>
+          {writable && (
+            <Button
+              variant={ui.openForm ? "secondary" : "secondary"}
+              disabled={status.busy}
+              onClick={() => {
+                setUi((prev) => ({ ...prev, openForm: !prev.openForm }));
+                setStatus((prev) => ({ ...prev, msg: null }));
+              }}
+            >
+              <Plus size={12} />
+              <span>{ui.openForm ? tr("收起") : tr("新增")}</span>
+            </Button>
+          )}
           <IconButton aria-label={tr("刷新端口转发")} disabled={status.loading || status.busy} onClick={() => void load()}>
             <RefreshCw size={13} className={status.loading ? "animate-spin" : ""} />
           </IconButton>
@@ -220,7 +223,7 @@ export function PortForwardPanel({ clients }: { clients: ClientDevice[] }) {
         </div>
       )}
 
-      {ui.openForm && (
+      {writable && ui.openForm && (
         <form onSubmit={(e) => void handleCreate(e)} className="ui-hairline-b space-y-2.5 bg-[var(--u5-subtle)]/40 p-4">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div>
@@ -282,17 +285,31 @@ export function PortForwardPanel({ clients }: { clients: ClientDevice[] }) {
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <ToggleSwitch
-                  checked={r.enabled}
-                  ariaLabel={tr("切换 {0}", r.name || r.id)}
-                  onChange={() => {
-                    if (!status.busy) void mutate({ action: "toggle", id: r.id, enabled: !r.enabled }, !r.enabled ? tr("规则已启用") : tr("规则已停用"));
-                  }}
-                />
-                <Button variant={ui.armedDelete === r.id ? "danger-solid" : "ghost"} disabled={status.busy} onClick={() => void handleDelete(r.id)}>
-                  <Trash2 size={12} />
-                  {ui.armedDelete === r.id && <span>{tr("确认删除")}</span>}
-                </Button>
+                {writable ? (
+                  <>
+                    <ToggleSwitch
+                      checked={r.enabled}
+                      ariaLabel={tr("切换 {0}", r.name || r.id)}
+                      onChange={() => {
+                        if (!status.busy) void mutate({ action: "toggle", id: r.id, enabled: !r.enabled }, !r.enabled ? tr("规则已启用") : tr("规则已停用"));
+                      }}
+                    />
+                    <Button variant={ui.armedDelete === r.id ? "danger-solid" : "ghost"} disabled={status.busy} onClick={() => void handleDelete(r.id)}>
+                      <Trash2 size={12} />
+                      {ui.armedDelete === r.id && <span>{tr("确认删除")}</span>}
+                    </Button>
+                  </>
+                ) : (
+                  <span
+                    className={`u5-badge ${
+                      r.enabled
+                        ? "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                        : "bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]"
+                    }`}
+                  >
+                    {r.enabled ? tr("已启用") : tr("已停用")}
+                  </span>
+                )}
               </div>
             </div>
           ))}

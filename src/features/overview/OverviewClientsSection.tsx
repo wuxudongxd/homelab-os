@@ -1,6 +1,7 @@
 import { tr } from "../../i18n/index.ts";
 import { IconChevronRight as ChevronRight } from "../../components/v5/KubaiIcons";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
+import { isDualNodeMode, isFnosMode, resolveCapabilities } from "../../engine/capabilities";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
 import { CapsuleSeg, WifiSignalRuler, fmtCompactRate } from "../../components/v5/UniFiPrimitives";
 import { wifiSignalTextClass } from "../../lib/signalTone";
@@ -72,72 +73,96 @@ function OverviewSecurityDnsBlock({
   onOpenPolicy?: () => void;
   onOpenEvents: () => void;
 }) {
+  const caps = resolveCapabilities(snap);
+  const fnosMode = isFnosMode(caps);
   const internalZoneCount = onlineClients.filter((c) => c.zone === "internal").length;
   const iotZoneCount = onlineClients.filter((c) => c.zone === "iot").length;
   const vpnZoneCount = onlineClients.filter((c) => c.zone === "vpn").length;
+  const pausedCount = snap.clients.filter((c) => c.internetPaused).length;
   const enabledFwRules = (snap.firewallRules ?? []).filter((r) => r.enabled).length;
   const enabledRuleProviders = (snap.ruleProviders ?? []).filter((r) => r.enabled);
   const totalProviderRules = enabledRuleProviders.reduce((sum, r) => sum + (r.ruleCount || 0), 0);
 
   const securityMetrics: Array<{ label: string; value: string; tone: string }> = [];
-  if (snap.dns.cacheHitPct > 0) {
+  if (fnosMode && !caps.zoneFirewall) {
     securityMetrics.push({
-      label: tr("缓存命中"),
-      value: `${snap.dns.cacheHitPct.toFixed(0)}%`,
-      tone: "text-[var(--u5-ok)]",
+      label: tr("代理连接"),
+      value: typeof snap.mihomo.activeConnections === "number" ? snap.mihomo.activeConnections.toLocaleString() : "—",
+      tone: snap.mihomo.online ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink-3)]",
     });
-  }
-  if (snap.adBlock.blockedToday > 0) {
     securityMetrics.push({
-      label: tr("广告拦截"),
-      value: snap.adBlock.blockedToday.toLocaleString(),
-      tone: "text-[var(--u5-blue)]",
-    });
-  }
-  if (internalZoneCount > 0) {
-    securityMetrics.push({
-      label: tr("内部域"),
-      value: tr("{0} 台", internalZoneCount),
+      label: tr("端口转发"),
+      value:
+        typeof snap.gatewayRouter?.portForwards === "number"
+          ? tr("{0} 条", snap.gatewayRouter.portForwards)
+          : "—",
       tone: "text-[var(--u5-ink)]",
     });
-  }
-  if (iotZoneCount > 0) {
     securityMetrics.push({
-      label: tr("IoT 隔离域"),
-      value: tr("{0} 台", iotZoneCount),
-      tone: "text-[var(--u5-blue)]",
-    });
-  }
-  if (enabledFwRules > 0) {
-    securityMetrics.push({
-      label: tr("防火墙规则"),
-      value: tr("{0} 条", enabledFwRules),
-      tone: "text-[var(--u5-ok)]",
-    });
-  } else if (enabledRuleProviders.length > 0) {
-    securityMetrics.push({
-      label: tr("分流规则集"),
-      value: tr("{0} 组", enabledRuleProviders.length),
-      tone: "text-[var(--u5-ok)]",
-    });
-  } else if (typeof snap.router.conntrackCount === "number" && snap.router.conntrackCount > 0) {
-    securityMetrics.push({
-      label: tr("连接追踪"),
-      value: snap.router.conntrackCount.toLocaleString(),
-      tone: "text-[var(--u5-ink)]",
-    });
-  } else if (vpnZoneCount > 0) {
-    securityMetrics.push({
-      label: tr("VPN 域"),
-      value: tr("{0} 台", vpnZoneCount),
-      tone: "text-[var(--u5-ok)]",
+      label: tr("暂停上网"),
+      value: tr("{0} 台", pausedCount),
+      tone: pausedCount > 0 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ok)]",
     });
   } else {
-    securityMetrics.push({
-      label: tr("透明流栈"),
-      value: snap.mihomo.tunStack || "tproxy / fw4",
-      tone: snap.mihomo.online ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-2)]",
-    });
+    if (snap.dns.cacheHitPct > 0) {
+      securityMetrics.push({
+        label: tr("缓存命中"),
+        value: `${snap.dns.cacheHitPct.toFixed(0)}%`,
+        tone: "text-[var(--u5-ok)]",
+      });
+    }
+    if (snap.adBlock.blockedToday > 0) {
+      securityMetrics.push({
+        label: tr("广告拦截"),
+        value: snap.adBlock.blockedToday.toLocaleString(),
+        tone: "text-[var(--u5-blue)]",
+      });
+    }
+    if (internalZoneCount > 0) {
+      securityMetrics.push({
+        label: tr("内部域"),
+        value: tr("{0} 台", internalZoneCount),
+        tone: "text-[var(--u5-ink)]",
+      });
+    }
+    if (iotZoneCount > 0) {
+      securityMetrics.push({
+        label: tr("IoT 隔离域"),
+        value: tr("{0} 台", iotZoneCount),
+        tone: "text-[var(--u5-blue)]",
+      });
+    }
+    if (enabledFwRules > 0) {
+      securityMetrics.push({
+        label: tr("防火墙规则"),
+        value: tr("{0} 条", enabledFwRules),
+        tone: "text-[var(--u5-ok)]",
+      });
+    } else if (enabledRuleProviders.length > 0) {
+      securityMetrics.push({
+        label: tr("分流规则集"),
+        value: tr("{0} 组", enabledRuleProviders.length),
+        tone: "text-[var(--u5-ok)]",
+      });
+    } else if (typeof snap.router.conntrackCount === "number" && snap.router.conntrackCount > 0) {
+      securityMetrics.push({
+        label: tr("连接追踪"),
+        value: snap.router.conntrackCount.toLocaleString(),
+        tone: "text-[var(--u5-ink)]",
+      });
+    } else if (vpnZoneCount > 0) {
+      securityMetrics.push({
+        label: tr("VPN 域"),
+        value: tr("{0} 台", vpnZoneCount),
+        tone: "text-[var(--u5-ok)]",
+      });
+    } else {
+      securityMetrics.push({
+        label: tr("透明流栈"),
+        value: snap.mihomo.tunStack || "tproxy / fw4",
+        tone: snap.mihomo.online ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-2)]",
+      });
+    }
   }
   const visibleSecurityMetrics = securityMetrics.slice(0, 3);
   const securityGridCols =
@@ -146,17 +171,23 @@ function OverviewSecurityDnsBlock({
       : visibleSecurityMetrics.length === 2
         ? "grid-cols-2"
         : "grid-cols-1";
-  const dnsModeCompact = (snap.dns.mode || "Fake-IP + DoH/DoT").replace(/\s*\([^)]*\)/g, "");
+  const dnsModeCompact = fnosMode
+    ? snap.mihomo.tunStack || "Mihomo (Docker)"
+    : (snap.dns.mode || "Fake-IP + DoH/DoT").replace(/\s*\([^)]*\)/g, "");
   const dnsSummaryTail =
     totalProviderRules > 0
       ? tr("{0} 条分流规则", totalProviderRules.toLocaleString())
-      : snap.mihomo.tunStack || snap.dns.upstreamCn || tr("透明流在线");
+      : fnosMode
+        ? snap.mihomo.online
+          ? snap.mihomo.version || tr("代理在线")
+          : tr("代理离线")
+        : snap.mihomo.tunStack || snap.dns.upstreamCn || tr("透明流在线");
 
   return (
     <div className="flex flex-col justify-between gap-2.5 lg:col-span-6">
       <div className="flex min-h-7 items-center justify-between gap-2">
         <span className="whitespace-nowrap text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
-          {tr("安全域与 DNS 透明流")}
+          {fnosMode && !caps.zoneFirewall ? tr("代理与访问管控") : tr("安全域与 DNS 透明流")}
         </span>
         <button
           type="button"
@@ -181,6 +212,140 @@ function OverviewSecurityDnsBlock({
       <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] leading-tight text-[var(--u5-ink-3)]">
         {dnsModeCompact} / {dnsSummaryTail}
       </div>
+    </div>
+  );
+}
+
+function OverviewWifiSummaryBlock({
+  snap,
+  hasClientRssi,
+  wifiBand,
+  onWifiBandChange,
+  onOpenRadio,
+  strongWifiCount,
+  mediumWifiCount,
+  criticalWifiCount,
+  wifiSegments,
+  measuredWifiCount,
+  weakWifiCount,
+  bandStatusCls,
+  wifiClientsCount,
+  wifi5gCount,
+  wifi24gCount,
+}: {
+  snap: NetworkSnapshot;
+  hasClientRssi: boolean;
+  wifiBand: "5G" | "2.4G";
+  onWifiBandChange: (band: "5G" | "2.4G") => void;
+  onOpenRadio: () => void;
+  strongWifiCount: number;
+  mediumWifiCount: number;
+  criticalWifiCount: number;
+  wifiSegments: Array<{ key: string; count: number; cls: string }>;
+  measuredWifiCount: number;
+  weakWifiCount: number;
+  bandStatusCls: string;
+  wifiClientsCount: number;
+  wifi5gCount: number;
+  wifi24gCount: number;
+}) {
+  const primaryAp = snap.apNodes[0];
+  return (
+    <div className="flex flex-col justify-between gap-2.5 lg:col-span-6">
+      <div className="flex min-h-7 items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
+            {hasClientRssi ? tr("无线体验") : tr("无线频段分布")}
+          </span>
+          {hasClientRssi && (
+            <CapsuleSeg
+              ariaLabel={tr("无线体验频段切换")}
+              value={wifiBand}
+              onChange={onWifiBandChange}
+              options={[
+                { id: "5G", label: "5G" },
+                { id: "2.4G", label: "2.4G" },
+              ]}
+            />
+          )}
+        </div>
+        <button type="button" onClick={onOpenRadio} className="text-[length:var(--u5-fs-sm)] text-[var(--u5-blue)] hover:underline">
+          {tr("查看射频")}
+        </button>
+      </div>
+
+      {hasClientRssi ? (
+        <>
+          <div className="flex flex-col gap-1.5 pt-0.5">
+            <div className="u5-mono flex items-center justify-between text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+              <span>{tr("良好")}{" "}<strong className="font-semibold text-[var(--u5-ok)]">{strongWifiCount}</strong></span>
+              <span>{tr("偏弱")}{" "}<strong className="font-semibold text-[var(--u5-warn)]">{mediumWifiCount}</strong></span>
+              <span>{tr("临界")}{" "}<strong className="font-semibold text-[var(--u5-bad)]">{criticalWifiCount}</strong></span>
+            </div>
+            {wifiSegments.length > 0 ? (
+              <div className="flex h-3 w-full gap-1">
+                {wifiSegments.map((seg) => (
+                  <div
+                    key={seg.key}
+                    className={`h-full rounded-[var(--u5-r-xs)] ${seg.cls}`}
+                    style={{ flexGrow: seg.count }}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="h-3 w-full rounded-[var(--u5-r-xs)] bg-[var(--u5-subtle)]" />
+            )}
+          </div>
+
+          <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-xs)] leading-tight text-[var(--u5-ink-3)]">
+            <span>{tr("{0} 已采样 {1} / 共 {2} 台无线", wifiBand, measuredWifiCount, wifiClientsCount)}</span>
+            <span className={bandStatusCls}>
+              {measuredWifiCount === 0
+                ? tr("暂无信号样本")
+                : weakWifiCount > 0
+                  ? tr("{0} 台弱信号 (<-65 dBm)", weakWifiCount)
+                  : tr("本频段覆盖良好")}
+            </span>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-col gap-1.5 pt-0.5">
+            <div className="u5-mono flex items-center justify-between text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+              <span>5G <strong className="font-semibold text-[var(--u5-blue)]">{wifi5gCount}</strong></span>
+              <span>2.4G <strong className="font-semibold text-[var(--u5-ok)]">{wifi24gCount}</strong></span>
+              <span>{tr("总计 {0} 台", wifiClientsCount)}</span>
+            </div>
+            {wifiClientsCount > 0 ? (
+              <div className="flex h-3 w-full gap-1">
+                {wifi5gCount > 0 && (
+                  <div
+                    className="h-full rounded-[var(--u5-r-xs)] bg-[var(--u5-blue)]"
+                    style={{ flexGrow: wifi5gCount }}
+                  />
+                )}
+                {wifi24gCount > 0 && (
+                  <div
+                    className="h-full rounded-[var(--u5-r-xs)] bg-[var(--u5-ok)]"
+                    style={{ flexGrow: wifi24gCount }}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="h-3 w-full rounded-[var(--u5-r-xs)] bg-[var(--u5-subtle)]" />
+            )}
+          </div>
+
+          <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-xs)] leading-tight text-[var(--u5-ink-3)]">
+            <span className="truncate">
+              {primaryAp ? [primaryAp.channel5g, primaryAp.channel24g].filter(Boolean).join(" / ") || primaryAp.name : snap.gatewayRouter?.model || "—"}
+            </span>
+            <span className="shrink-0 text-[var(--u5-ink-2)]">
+              {snap.gatewayRouter?.mloEnabled ? tr("MLO 已启用") : tr("双频在线")}
+            </span>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -210,6 +375,11 @@ export function OverviewClientsSection({
   onOpenPolicy,
   onOpenEvents,
 }: OverviewClientsSectionProps) {
+  const caps = resolveCapabilities(snap);
+  const dualNode = isDualNodeMode(caps) && Boolean(snap.gatewayRouter);
+  const hasClientRssi = caps.radioPerClientRssi;
+  const wifi5gCount = wifiClients.filter((c) => c.band === "5g").length;
+  const wifi24gCount = wifiClients.filter((c) => c.band !== "5g").length;
   const primaryAp = snap.apNodes.find((a) => !/无线|wireless|mesh/i.test(a.backhaul)) ?? snap.apNodes[0];
   const meshAps = snap.apNodes.filter((a) => a.id !== primaryAp?.id);
   const wifiSegments = [
@@ -218,11 +388,13 @@ export function OverviewClientsSection({
     { key: "bad", count: criticalWifiCount, cls: "bg-[var(--u5-bad)]" },
   ].filter((seg) => seg.count > 0);
   const bandStatusCls =
-    criticalWifiCount > 0
-      ? "text-[var(--u5-bad)]"
-      : weakWifiCount > 0
-        ? "text-[var(--u5-warn)]"
-        : "text-[var(--u5-ok)]";
+    measuredWifiCount === 0
+      ? "text-[var(--u5-ink-3)]"
+      : criticalWifiCount > 0
+        ? "text-[var(--u5-bad)]"
+        : weakWifiCount > 0
+          ? "text-[var(--u5-warn)]"
+          : "text-[var(--u5-ok)]";
   const bandStatusText =
     measuredWifiCount === 0
       ? tr("{0} 暂无采样", wifiBand)
@@ -298,57 +470,23 @@ export function OverviewClientsSection({
 
       <section className="flex flex-col gap-5">
         <div className="grid grid-cols-1 items-stretch gap-x-6 gap-y-5 border-t border-[var(--u5-hairline)] pt-4 lg:grid-cols-12">
-          <div className="flex flex-col justify-between gap-2.5 lg:col-span-6">
-            <div className="flex min-h-7 items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{tr("无线体验")}</span>
-                <CapsuleSeg
-                  ariaLabel={tr("无线体验频段切换")}
-                  value={wifiBand}
-                  onChange={onWifiBandChange}
-                  options={[
-                    { id: "5G", label: "5G" },
-                    { id: "2.4G", label: "2.4G" },
-                  ]}
-                />
-              </div>
-              <button type="button" onClick={onOpenRadio} className="text-[length:var(--u5-fs-sm)] text-[var(--u5-blue)] hover:underline">
-                {tr("查看射频")}
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-1.5 pt-0.5">
-              <div className="u5-mono flex items-center justify-between text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                <span>{tr("良好")}{" "}<strong className="font-semibold text-[var(--u5-ok)]">{strongWifiCount}</strong></span>
-                <span>{tr("偏弱")}{" "}<strong className="font-semibold text-[var(--u5-warn)]">{mediumWifiCount}</strong></span>
-                <span>{tr("临界")}{" "}<strong className="font-semibold text-[var(--u5-bad)]">{criticalWifiCount}</strong></span>
-              </div>
-              {wifiSegments.length > 0 ? (
-                <div className="flex h-3 w-full gap-1">
-                  {wifiSegments.map((seg) => (
-                    <div
-                      key={seg.key}
-                      className={`h-full rounded-[var(--u5-r-xs)] ${seg.cls}`}
-                      style={{ flexGrow: seg.count }}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="h-3 w-full rounded-[var(--u5-r-xs)] bg-[var(--u5-subtle)]" />
-              )}
-            </div>
-
-            <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-xs)] leading-tight text-[var(--u5-ink-3)]">
-              <span>{tr("{0} 已采样 {1} / 共 {2} 台无线", wifiBand, measuredWifiCount, wifiClients.length)}</span>
-              <span className={bandStatusCls}>
-                {measuredWifiCount === 0
-                  ? tr("暂无信号样本")
-                  : weakWifiCount > 0
-                    ? tr("{0} 台弱信号 (<-65 dBm)", weakWifiCount)
-                    : tr("本频段覆盖良好")}
-              </span>
-            </div>
-          </div>
+          <OverviewWifiSummaryBlock
+            snap={snap}
+            hasClientRssi={hasClientRssi}
+            wifiBand={wifiBand}
+            onWifiBandChange={onWifiBandChange}
+            onOpenRadio={onOpenRadio}
+            strongWifiCount={strongWifiCount}
+            mediumWifiCount={mediumWifiCount}
+            criticalWifiCount={criticalWifiCount}
+            wifiSegments={wifiSegments}
+            measuredWifiCount={measuredWifiCount}
+            weakWifiCount={weakWifiCount}
+            bandStatusCls={bandStatusCls}
+            wifiClientsCount={wifiClients.length}
+            wifi5gCount={wifi5gCount}
+            wifi24gCount={wifi24gCount}
+          />
 
           <OverviewSecurityDnsBlock
             snap={snap}
@@ -359,6 +497,8 @@ export function OverviewClientsSection({
 
           {snap.apNodes.map((ap) => {
             const channelSummary = [ap.channel5g, ap.channel24g].filter(Boolean).join(" / ");
+            const isMeshBackhaul = /无线|wireless|mesh/i.test(ap.backhaul);
+            const apGlyphKind = isMeshBackhaul ? "mesh-ap" : dualNode ? "router-be3600" : "router-ap";
             return (
               <button
                 key={ap.id}
@@ -367,7 +507,7 @@ export function OverviewClientsSection({
                 className={`flex items-center justify-between gap-2.5 py-1 text-left transition-opacity hover:opacity-80 ${apColSpanCls}`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <HardwareGlyph kind={!/无线|wireless|mesh/i.test(ap.backhaul) ? "router-ap" : "mesh-ap"} size="sm" />
+                  <HardwareGlyph kind={apGlyphKind} size="sm" />
                   <div className="min-w-0">
                     <div className="[overflow-wrap:anywhere] text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink)]">{ap.name}</div>
                     <div className="u5-mono [overflow-wrap:anywhere] text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
@@ -439,11 +579,11 @@ export function OverviewClientsSection({
         </div>
         <table className="u5-table w-full table-fixed">
           <colgroup>
-            <col style={{ width: "30%" }} />
+            <col style={{ width: "25%" }} />
+            <col style={{ width: "22%" }} />
             <col style={{ width: "18%" }} />
-            <col style={{ width: "20%" }} />
-            <col style={{ width: "18%" }} />
-            <col style={{ width: "14%" }} />
+            <col style={{ width: "22%" }} />
+            <col style={{ width: "13%" }} />
           </colgroup>
           <thead>
             <tr>
@@ -465,19 +605,19 @@ export function OverviewClientsSection({
               const isDup = (topRateNameCounts.get(baseName) ?? 0) > 1;
               return (
                 <tr key={c.id} onClick={() => onOpenClientDetail(c.id)} className="cursor-pointer">
-                  <td className="py-2">
+                  <td className="py-2 pr-2">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <HardwareGlyph kind={c.kind} size="xs" />
                       <span className="truncate font-medium text-[var(--u5-ink)]">{baseName}</span>
                       {isDup && (
-                        <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
+                        <span className="u5-badge shrink-0 bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
                           {compactAccessTag(c)}
                         </span>
                       )}
                     </div>
                   </td>
-                <td className="u5-mono py-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{c.ip}</td>
-                <td className="u5-mono py-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
+                <td className="u5-mono truncate py-2 pr-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]" title={c.ip}>{c.ip}</td>
+                <td className="u5-mono truncate py-2 pr-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
                   {c.band === "wired" ? (
                     tr("有线直连")
                   ) : (
@@ -491,11 +631,11 @@ export function OverviewClientsSection({
                     </>
                   )}
                 </td>
-                <td className="u5-mono py-2 text-[length:var(--u5-fs-sm)]">
+                <td className="u5-mono whitespace-nowrap py-2 pr-2 text-[length:var(--u5-fs-sm)]">
                   <span className="text-[var(--rate-up)]">↑ {fmtCompactRate(c.txMbps)}</span>{" "}
                   <span className="ml-1 text-[var(--rate-down)]">↓ {fmtCompactRate(c.rxMbps)}</span>
                 </td>
-                <td className="u5-mono py-2 text-right font-semibold text-[var(--u5-ink)]">
+                <td className="u5-mono whitespace-nowrap py-2 text-right font-semibold text-[var(--u5-ink)]">
                   {volumeText(c)}
                 </td>
               </tr>

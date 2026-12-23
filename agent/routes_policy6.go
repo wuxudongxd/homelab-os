@@ -392,6 +392,10 @@ func (s *policy6State) applyZoneMutationLocked(req policyZoneMutation) (int, str
 }
 
 func (h policy6Routes) handlePolicyZones(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持网关安全域防火墙")
+		return
+	}
 	p6 := h.deps.Policy6()
 	if p6 == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "策略服务未初始化")

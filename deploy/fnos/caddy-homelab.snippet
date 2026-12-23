@@ -1,0 +1,33 @@
+# Insert inside your wildcard site block (`*.home.example { ... }`) BEFORE
+# the catch-all `handle { abort }` directive.
+#
+# Replace:
+#   - `homelab.example` with your real HomeLab OS hostname
+#   - `192.0.2.10:4180` with the host bridge IP listening on :4180 (from HOMELAB_LISTEN)
+#
+# Operational rules (single-file bind mount + env_file):
+#   1. Put `HOMELAB_PROXY_SECRET=<64-hex>` in Gateway `secrets/caddy.env` (chmod 600),
+#      identical to `/vol1/1000/Docker/HomeLabOS/agent.env`.
+#   2. Validate BEFORE restarting:
+#        docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile
+#   3. Apply WITHOUT `caddy reload`:
+#        docker compose up -d --force-recreate caddy   # required when caddy.env changed
+#        docker compose restart caddy                  # sufficient when only Caddyfile changed
+
+	@homelab host homelab.example
+	handle @homelab {
+		route {
+			# Strip any client-supplied internal proxy secret before Authelia verification
+			request_header -X-HL-Proxy
+			import authelia
+			reverse_proxy 192.0.2.10:4180 {
+				header_up X-HL-Proxy "{env.HOMELAB_PROXY_SECRET}"
+				flush_interval -1
+				transport http {
+					read_timeout 10m
+					write_timeout 10m
+					response_header_timeout 10m
+				}
+			}
+		}
+	}

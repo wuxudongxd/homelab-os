@@ -38,10 +38,11 @@ type Host struct {
 	Confirmed    func(*http.Request, string, string) bool
 	RecordAudit  func(string, string, string, map[string]string)
 	SetOutcome   func(context.Context, string, string)
-	IPToName     map[string]string
-	IPToMac      map[string]string
-	ScanCT       func(context.Context, bool) (*ConntrackSnapshot, error)
-	LocalAddrs   func() map[string]bool
+	IPToName       map[string]string
+	IPToMac        map[string]string
+	ScanCT         func(context.Context, bool) (*ConntrackSnapshot, error)
+	LocalAddrs     func() map[string]bool
+	ConntrackScope string
 	Mihomo       MihomoClientConfig
 	MihomoVer    *string
 	MihomoMode   *string
@@ -108,7 +109,7 @@ func (h Host) MRead() model.MihomoTelemetry {
 }
 func (h Host) names(ips []string) map[string]string { return LookupLocked(h.StateMu, h.IPToName, ips) }
 func (h Host) ctDeps() ConntrackDeps {
-	return ConntrackDeps{Slot: h.CTSlot, Scan: h.ScanCT, LocalAddrs: h.LocalAddrs, LookupName: h.names}
+	return ConntrackDeps{Slot: h.CTSlot, Scan: h.ScanCT, LocalAddrs: h.LocalAddrs, LookupName: h.names, Scope: h.ConntrackScope}
 }
 func (h Host) CT(w http.ResponseWriter, r *http.Request)    { HandleConntrack(w, r, h.ctDeps()) }
 func (h Host) Samba(w http.ResponseWriter, r *http.Request) { HandleSambaSessions(w, r, h.ctDeps()) }

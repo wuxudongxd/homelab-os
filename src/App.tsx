@@ -18,9 +18,11 @@ import { StatusPulseDot } from "./components/ui/Primitives";
 import { ControlStatusBar } from "./components/control/ControlStatusBar";
 import { N150Defs } from "./components/N150Defs";
 import type { SearchTarget } from "./components/GlobalSearch";
-import { UniFiShell, type TopTabItem, type V5Module } from "./components/v5/UniFiShell";
-import { AuthGate } from "./components/v5/AuthGate";
+import { UniFiShell, type V5Module } from "./components/v5/UniFiShell";
+import { AuthGate, SsoForbiddenGate } from "./components/v5/AuthGate";
+import { AuthProvider } from "./context/AuthContext";
 import { CapsuleSeg, OutlineSeg } from "./components/v5/UniFiPrimitives";
+import { getVisibleModuleTabs, isDualNodeMode, isFnosMode, resolvePolicyTab } from "./engine/capabilities";
 import type { TopologySubTab } from "./components/v5/TopologyV5";
 import type { ClientsSubTab } from "./components/v5/ClientsV5";
 import type { HardwareSubTab } from "./components/v5/HardwareRadioV5";
@@ -35,7 +37,7 @@ import { useTheme } from "./hooks/useTheme";
 import { useRouter, type AppRoute } from "./hooks/useRouter";
 import type { DriveSection } from "./features/drive/DriveView";
 import type { SettingKey } from "./features/settings/SettingsNavConfig";
-import { telemetryStore, useTelemetryControl } from "./store/telemetryStore";
+import { telemetryStore, useCapabilities, useTelemetryControl } from "./store/telemetryStore";
 import type { ThemePreference } from "./utils/theme";
 
 // Route-level code splitting for every heavy console module
@@ -79,38 +81,6 @@ const SpeedV5 = lazy(() => loadSpeed().then((m) => ({ default: m.SpeedV5 })));
 const DockerV5 = lazy(() => loadDocker().then((m) => ({ default: m.DockerV5 })));
 const DriveV5 = lazy(() => loadDrive().then((m) => ({ default: m.DriveV5 })));
 const SettingsV5 = lazy(() => loadSettings().then((m) => ({ default: m.SettingsV5 })));
-
-const MODULE_TABS: Record<V5Module, TopTabItem[]> = {
-  overview: [{ id: "dashboard", label: tr("网络概览") }],
-  topology: [
-    { id: "flow", label: tr("拓扑图") },
-    { id: "floorplan", label: tr("户型图") },
-  ],
-  clients: [
-    { id: "list", label: tr("网络终端") },
-    { id: "bluetooth", label: tr("蓝牙终端") },
-  ],
-  hardware: [
-    { id: "ports", label: tr("端口与硬件") },
-    { id: "radio", label: tr("射频与信道") },
-  ],
-  timeline: [{ id: "main", label: tr("时光机") }],
-  proxy: [
-    { id: "overview", label: tr("全球流向") },
-    { id: "policy", label: tr("分流策略") },
-    { id: "flows", label: tr("实时连接") },
-  ],
-  policy: [
-    { id: "zones", label: tr("安全域矩阵") },
-    { id: "unified", label: tr("策略总表") },
-    { id: "device", label: tr("设备限速") },
-  ],
-  console: [{ id: "main", label: tr("控制台") }],
-  speed: [{ id: "main", label: tr("即时测速") }],
-  docker: [{ id: "main", label: tr("容器服务") }],
-  drive: [{ id: "usage", label: tr("共享存储") }],
-  settings: [{ id: "main", label: tr("网关设置") }],
-};
 
 const SPEED_MODE_OPTIONS: Array<{ id: SpeedMode; label: string }> = [
   { id: "wan", label: tr("外网") },
@@ -162,6 +132,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
   onDockerAction,
 }: ActiveModuleViewProps) {
   const activeModule = route.module;
+  const capabilities = useCapabilities();
 
   switch (activeModule) {
     case "overview":
@@ -174,7 +145,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
           onOpenHardware={() => onSelectModule("hardware", "ports")}
           onOpenRadio={() => onSelectModule("hardware", "radio")}
           onOpenProxy={() => onSelectModule("proxy")}
-          onOpenPolicy={() => onSelectModule("policy", "zones")}
+          onOpenPolicy={() => onSelectModule("policy", capabilities.zoneFirewall ? "zones" : "device")}
           onOpenSpeed={() => onSelectModule("speed")}
           onOpenDocker={() => onSelectModule("docker")}
           onOpenDrive={() => onSelectModule("drive")}
@@ -187,6 +158,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
           subTab={route.tab as TopologySubTab}
           onSubTabChange={(t) => onSelectTab(t)}
           onSelectClient={onOpenClient}
+          onOpenHardware={() => onSelectModule("hardware", "ports")}
         />
       );
     case "clients":
@@ -273,7 +245,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
     case "policy":
       return (
         <PolicyV5
-          subTab={route.tab as PolicySubTab}
+          subTab={resolvePolicyTab(route.tab as PolicySubTab, capabilities)}
           initialMac={route.policyMac}
           onSubTabChange={(t) => onSelectTab(t)}
         />
@@ -308,9 +280,11 @@ const ActiveModuleView = memo(function ActiveModuleView({
 
 export function App() {
   const compact = useCompactLayout();
-  const { authState, unlock, retry } = useAuth(true);
+  const auth = useAuth(true);
+  const { authState, authInfo, unlock, retry, logout } = auth;
   const { route, routeKey, navigate, selectModule, selectTab, openClient, closeClient, closeSettingsSection, openDevicePolicy, openTimeline } = useRouter();
   const { liveReady, liveOffline, live, pausedForSpeed, freshness } = useTelemetryControl();
+  const capabilities = useCapabilities();
   const [flowInitialQuery, setFlowInitialQuery] = useState("");
 
   const activeModule = route.module;
@@ -353,11 +327,11 @@ export function App() {
       if (dest === "floorplan") selectModule("topology", "floorplan");
       else if (dest === "hardware") selectModule("hardware", "ports");
       else if (dest === "radio") selectModule("hardware", "radio");
-      else if (dest === "policy-zones") selectModule("policy", "zones");
+      else if (dest === "policy-zones") selectModule("policy", capabilities.zoneFirewall ? "zones" : "device");
       else if (dest === "policy-device") selectModule("policy", "device");
       else selectModule(dest);
     },
-    [selectModule],
+    [capabilities.zoneFirewall, selectModule],
   );
 
   const handleOpenDeviceByMac = useCallback(
@@ -383,6 +357,14 @@ export function App() {
   }, []);
 
   const speedMode = (route.module === "speed" ? route.tab : "wan") as SpeedMode;
+  const dualNodeSpeed = isDualNodeMode(capabilities);
+  const speedModeOptions: Array<{ id: SpeedMode; label: string }> = dualNodeSpeed
+    ? [
+        { id: "wan", label: compact ? tr("外网") : tr("全网 WAN") },
+        { id: "lan", label: tr("内网") },
+        { id: "proxy", label: tr("NAS 代理") },
+      ]
+    : SPEED_MODE_OPTIONS;
   const speedModes =
     activeModule === "speed" &&
     (compact ? (
@@ -391,22 +373,33 @@ export function App() {
         className="u5-speed-modes"
         value={speedMode}
         onChange={(m) => selectTab(m)}
-        options={SPEED_MODE_OPTIONS}
+        options={speedModeOptions}
       />
     ) : (
       <CapsuleSeg<SpeedMode>
         className="u5-speed-modes"
         value={speedMode}
         onChange={(m) => selectTab(m)}
-        options={SPEED_MODE_OPTIONS}
+        options={speedModeOptions}
       />
     ));
 
   if (authState === "checking") {
     return <div className="min-h-dvh w-full bg-[var(--u5-canvas)]" />;
   }
+  if (authState === "forbidden") {
+    return (
+      <AuthProvider value={auth}>
+        <SsoForbiddenGate authInfo={authInfo} onLogout={logout} />
+      </AuthProvider>
+    );
+  }
   if (authState === "locked") {
-    return <AuthGate onUnlocked={unlock} />;
+    return (
+      <AuthProvider value={auth}>
+        <AuthGate onUnlocked={unlock} authInfo={authInfo} onRetry={retry} onLogout={logout} />
+      </AuthProvider>
+    );
   }
   if (authState === "offline") {
     return (
@@ -420,15 +413,23 @@ export function App() {
   }
 
   const liveActive = live && !liveOffline && !pausedForSpeed;
+  const activeTabs = getVisibleModuleTabs(activeModule, capabilities);
+  const resolvedActiveTab =
+    activeTabs.length === 1
+      ? activeTabs[0].id
+      : activeTabs.some((t) => t.id === route.tab)
+        ? route.tab
+        : activeTabs[0].id;
+  const fnosMode = isFnosMode(capabilities);
 
   return (
-    <>
+    <AuthProvider value={auth}>
       <N150Defs />
       <UniFiShell
         activeModule={activeModule}
         onSelectModule={(mod) => selectModule(mod)}
-        tabs={MODULE_TABS[activeModule]}
-        activeTab={MODULE_TABS[activeModule].length === 1 ? MODULE_TABS[activeModule][0].id : route.tab}
+        tabs={activeTabs}
+        activeTab={resolvedActiveTab}
         onSelectTab={(tab) => selectTab(tab)}
         live={live}
         liveOffline={liveOffline}
@@ -443,7 +444,13 @@ export function App() {
         {!liveReady ? (
           <div className="flex min-h-[60vh] flex-col items-center justify-center gap-2 p-8 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-3)]">
             <StatusPulseDot tone={liveOffline ? "amber" : "green"} pulse={!liveOffline} />
-            <span>{liveOffline ? tr("无法连接主路由，正在重试…") : tr("正在读取实时遥测…")}</span>
+            <span>
+              {liveOffline
+                ? fnosMode
+                  ? tr("无法连接服务器，正在重试…")
+                  : tr("无法连接主路由，正在重试…")
+                : tr("正在读取实时遥测…")}
+            </span>
           </div>
         ) : (
           <LiveRefresh.Provider value={liveActive}>
@@ -457,7 +464,7 @@ export function App() {
               >
                 <div
                   role="tabpanel"
-                  aria-label={MODULE_TABS[activeModule].find((t) => t.id === route.tab)?.label ?? MODULE_TABS[activeModule][0].label}
+                  aria-label={activeTabs.find((t) => t.id === resolvedActiveTab)?.label ?? activeTabs[0].label}
                   className="flex min-h-0 min-w-0 flex-1 flex-col"
                 >
                   <ActiveModuleView
@@ -487,7 +494,7 @@ export function App() {
           </LiveRefresh.Provider>
         )}
       </UniFiShell>
-    </>
+    </AuthProvider>
   );
 }
 

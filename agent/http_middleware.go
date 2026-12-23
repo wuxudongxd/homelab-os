@@ -46,19 +46,23 @@ func isLANClientIP(ipStr string, site *config.SiteConfig) bool {
 }
 
 // isPrivateClientIPForSite reports whether ipStr is loopback, inside the site LANSubnet
-// (or RFC1918 fallback), or inside Tailscale CGNAT (100.64.0.0/10).
+// (or RFC1918 fallback), Tailscale CGNAT (100.64.0.0/10), or IPv6 ULA / link-local.
 func isPrivateClientIPForSite(ipStr string, site *config.SiteConfig) bool {
 	ip := net.ParseIP(strings.TrimSpace(ipStr))
 	if ip == nil {
 		return false
 	}
-	if ip.IsLoopback() {
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return true
 	}
 	if site.ContainsLANIP(ip) {
 		return true
 	}
-	if ip4 := ip.To4(); ip4 != nil && tailscaleCGNAT.Contains(ip4) {
+	if ip4 := ip.To4(); ip4 != nil {
+		return tailscaleCGNAT.Contains(ip4)
+	}
+	// IPv6 ULA (fc00::/7), covering local ULA and Tailscale IPv6 (fd7a::/48).
+	if len(ip) == net.IPv6len && (ip[0]&0xfe) == 0xfc {
 		return true
 	}
 	return false
@@ -73,7 +77,7 @@ func isSameOrigin(rawOrigin string, r *http.Request) bool {
 		return false
 	}
 	expectedProto := "http"
-	if strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") || r.TLS != nil {
+	if r.TLS != nil || (httpx.IsTrustedProxyPeer(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
 		expectedProto = "https"
 	}
 	if !strings.EqualFold(u.Scheme, expectedProto) {
@@ -217,7 +221,7 @@ func securityMiddleware(next http.Handler) http.Handler {
 			writeAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "unrecognized console host")
 			return
 		}
-		isSpeedHost := site.IsSpeedHost(host)
+		isSpeedHost := site.EffectiveAuthMode() != "authelia" && site.IsSpeedHost(host)
 		if isSpeedHost && !isSpeedHostAllowed(r.Method, r.URL.Path) {
 			writeAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "forbidden on speedtest host")
 			return

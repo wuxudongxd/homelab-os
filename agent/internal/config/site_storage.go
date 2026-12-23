@@ -12,12 +12,23 @@ import (
 
 // DriveRoot describes a mountable storage root exposed by the file browser.
 type DriveRoot struct {
-	Key          string `json:"key"`
-	Label        string `json:"label"`
-	Subtitle     string `json:"subtitle,omitempty"`
-	Path         string `json:"path"`
-	Filesystem   string `json:"filesystem,omitempty"`
-	RequireMount bool   `json:"requireMount,omitempty"`
+	Key            string   `json:"key"`
+	Label          string   `json:"label"`
+	Subtitle       string   `json:"subtitle,omitempty"`
+	Path           string   `json:"path"`
+	MountPoint     string   `json:"mountPoint,omitempty"`
+	Filesystem     string   `json:"filesystem,omitempty"`
+	RequireMount   bool     `json:"requireMount,omitempty"`
+	ProtectedPaths []string `json:"protectedPaths,omitempty"`
+}
+
+// EffectiveMountPoint returns the /proc/mounts mount point that backs this root,
+// defaulting to Path when MountPoint is omitted.
+func (r DriveRoot) EffectiveMountPoint() string {
+	if mp := strings.TrimSpace(r.MountPoint); mp != "" {
+		return mp
+	}
+	return strings.TrimSpace(r.Path)
 }
 
 // StorageMountsConfig holds deployment-specific storage mount points, block devices,
@@ -97,6 +108,24 @@ func (s *SiteConfig) normalizeStorage() {
 	sm.RouterDataDir = strings.TrimSpace(sm.RouterDataDir)
 	s.HARecorderDB = strings.TrimSpace(s.HARecorderDB)
 	s.HAStorage = strings.TrimSpace(s.HAStorage)
+	for i := range s.DriveRoots {
+		r := &s.DriveRoots[i]
+		r.Key = strings.TrimSpace(r.Key)
+		r.Label = strings.TrimSpace(r.Label)
+		r.Subtitle = strings.TrimSpace(r.Subtitle)
+		r.Path = strings.TrimSpace(r.Path)
+		r.MountPoint = strings.TrimSpace(r.MountPoint)
+		r.Filesystem = strings.TrimSpace(r.Filesystem)
+		if len(r.ProtectedPaths) > 0 {
+			cleaned := make([]string, 0, len(r.ProtectedPaths))
+			for _, p := range r.ProtectedPaths {
+				if t := strings.Trim(strings.TrimSpace(p), "/"); t != "" {
+					cleaned = append(cleaned, t)
+				}
+			}
+			r.ProtectedPaths = cleaned
+		}
+	}
 	if len(s.ProbeTargets.PingHosts) > 0 {
 		cleaned := make([]string, 0, len(s.ProbeTargets.PingHosts))
 		for _, h := range s.ProbeTargets.PingHosts {

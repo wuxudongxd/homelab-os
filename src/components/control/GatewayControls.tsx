@@ -183,8 +183,8 @@ function leaseExpiry(l: UpnpLease): string {
   return left <= 0 ? tr("已到期") : left >= 3600 ? tr("{0} 小时", Math.floor(left / 3600)) : tr("{0} 分钟", Math.ceil(left / 60));
 }
 
-/** UPnP port mappings read from miniupnpd, each revocable with a confirmed second step. */
-export function UpnpAudit() {
+/** UPnP port mappings read from miniupnpd or companion router, revocable only when enabled. */
+export function UpnpAudit({ canRevoke = true }: { canRevoke?: boolean } = {}) {
   const status = useControlStatus();
   const [state, setState] = useState<UpnpState | null>(null);
   const [failed, setFailed] = useState(false);
@@ -212,16 +212,18 @@ export function UpnpAudit() {
                 <span className="truncate">{l.name || l.intAddr}{l.desc ? " / " + l.desc : ""}</span>
                 <span className="control-row-state u5-mono">{l.proto} {l.extPort} → {l.intAddr}:{l.intPort} / {leaseExpiry(l)}</span>
               </div>
-              {armedKey === key(l) ? (
-                <div className="control-actions">
-                  <Button className="control-action" variant="ghost" onClick={action.cancel}>{tr("取消")}</Button>
-                  <Button className="control-action" variant="danger-solid" disabled={action.busy} onClick={() => void action.confirm()}>{tr("确认撤销")}</Button>
-                </div>
-              ) : (
-                <Button className="control-action" variant="danger" disabled={action.busy || !status?.armed}
-                  onClick={() => void action.request({ action: "upnp-revoke", proto: l.proto, extPort: l.extPort }, tr("撤销 {0} {1}", l.proto, l.extPort))}>
-                  {tr("撤销")}
-                </Button>
+              {canRevoke && (
+                armedKey === key(l) ? (
+                  <div className="control-actions">
+                    <Button className="control-action" variant="ghost" onClick={action.cancel}>{tr("取消")}</Button>
+                    <Button className="control-action" variant="danger-solid" disabled={action.busy} onClick={() => void action.confirm()}>{tr("确认撤销")}</Button>
+                  </div>
+                ) : (
+                  <Button className="control-action" variant="danger" disabled={action.busy || !status?.armed}
+                    onClick={() => void action.request({ action: "upnp-revoke", proto: l.proto, extPort: l.extPort }, tr("撤销 {0} {1}", l.proto, l.extPort))}>
+                    {tr("撤销")}
+                  </Button>
+                )
               )}
             </div>
           ))}

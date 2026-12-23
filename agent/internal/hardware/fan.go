@@ -231,6 +231,19 @@ func (fc *FanController) guardLocked(dir string) {
 	}
 }
 
+// Available reports whether a controllable hwmon PWM fan chip is present.
+// When no fan*_input/pwm* controller exists (e.g. BIOS-managed fanless-hwmon hosts),
+// callers must report FanRPM = nil rather than fabricating 0 RPM.
+func (fc *FanController) Available() bool {
+	if fc == nil {
+		return false
+	}
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	dir, _ := fc.resolveDirLocked()
+	return dir != ""
+}
+
 // Read returns current fan telemetry from sysfs.
 func (fc *FanController) Read() *model.FanTelemetry {
 	fc.mu.Lock()
@@ -407,7 +420,7 @@ func (fc *FanController) saveConfigLocked(cfg persistedFanConfig) error {
 
 // RestorePersisted reapplies saved fan settings at agent startup (falls back to auto if CPU is hot).
 func (fc *FanController) RestorePersisted() {
-	if fc.configPath == "" {
+	if fc.configPath == "" || !fc.Available() {
 		return
 	}
 	raw, err := os.ReadFile(fc.configPath)

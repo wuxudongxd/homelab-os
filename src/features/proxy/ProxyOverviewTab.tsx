@@ -13,6 +13,7 @@ import KubaiMessageCircle from "kubai-icons-react/duotone/icons/message-circle";
 import KubaiServer from "kubai-icons-react/duotone/icons/server";
 import KubaiTerminal from "kubai-icons-react/duotone/icons/terminal";
 import type { MihomoMode, NetworkSnapshot } from "../../types/network";
+import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities";
 import {
   fetchLiveTrafficAnalytics,
   type LiveTrafficAnalyticsResponse,
@@ -114,11 +115,17 @@ function ProxyOverviewRail({
   onChangeMode: (mode: MihomoMode) => Promise<void>;
   onRunDelayTest: () => Promise<void>;
 }) {
+  const dualNode = isDualNodeMode(resolveCapabilities(snap));
+  const nasProxyTip = dualNode
+    ? tr("仅统计经 NAS Mihomo 转发的流量，含指向该代理的局域网终端，不含终端本机独立代理")
+    : undefined;
   return (
     <aside className="u5-sticky-rail u5-pane-scroll flex min-h-0 flex-col justify-start gap-3 border-r border-[var(--u5-hairline)] bg-[var(--u5-canvas)] px-4 py-4">
       <section className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{tr("代理核心与分流")}</span>
+          <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]" title={nasProxyTip}>
+            {dualNode ? tr("NAS 代理核心") : tr("代理核心与分流")}
+          </span>
           <span className={`u5-mono text-[length:var(--u5-fs-xs)] font-medium ${snap.mihomo.online ? "text-[var(--u5-ok)]" : "text-[var(--u5-bad)]"}`}>
             {snap.mihomo.online ? tr("运行中") : tr("离线")}
           </span>
@@ -166,8 +173,8 @@ function ProxyOverviewRail({
       <section aria-busy={refreshing} className="u5-swap flex flex-col gap-2 border-t border-[var(--u5-hairline)] pt-3">
         <div className="flex items-center justify-between text-[length:var(--u5-fs-sm)]">
           <span className="font-semibold text-[var(--u5-ink)]">{tr("周期流量分布 ({0})", analyticsWin.toUpperCase())}</span>
-          <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)]">
-            {proxySharePct == null ? "—" : tr("{0}% 代理", proxySharePct)}
+          <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)]" title={nasProxyTip}>
+            {proxySharePct == null ? "—" : dualNode ? tr("{0}% NAS 代理", proxySharePct) : tr("{0}% 代理", proxySharePct)}
           </span>
         </div>
 
@@ -177,10 +184,10 @@ function ProxyOverviewRail({
         </div>
 
         <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
-          <div className="flex items-center justify-between py-0.5">
+          <div className="flex items-center justify-between py-0.5" title={nasProxyTip}>
             <span className="inline-flex items-center gap-1.5 text-[var(--u5-ink-2)]">
               <span className="h-2 w-2 rounded-full bg-[var(--u5-blue)]" />
-              {tr("代理累计")}
+              {dualNode ? tr("NAS 代理") : tr("代理累计")}
             </span>
             <span className="u5-mono font-semibold text-[var(--u5-blue)]">{proxyTotal}</span>
           </div>
@@ -493,6 +500,10 @@ function ProxyOverviewMobile({
   onInspectFlows: (query: string) => void;
 }) {
   const refreshing = shownWin !== analyticsWin;
+  const dualNode = isDualNodeMode(resolveCapabilities(snap));
+  const nasProxyTip = dualNode
+    ? tr("仅统计经 NAS Mihomo 转发的流量，含指向该代理的局域网终端，不含终端本机独立代理")
+    : undefined;
   const mobileRankList = rankTab === "rules" ? analytics?.topRules ?? [] : analytics?.topDomains ?? [];
 
   const mobileRegionSubHeader = (
@@ -509,10 +520,13 @@ function ProxyOverviewMobile({
         ]}
       />
       <div aria-busy={refreshing} className="u5-swap grid grid-cols-2 gap-2">
-        <div className="flex items-center justify-between gap-2 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-3 py-2">
+        <div
+          className="flex items-center justify-between gap-2 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-3 py-2"
+          title={nasProxyTip}
+        >
           <span className="inline-flex items-center gap-1.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
             <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--u5-blue)]" />
-            {tr("代理累计")}
+            {dualNode ? tr("NAS 代理") : tr("代理累计")}
           </span>
           <span className="u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-blue)]">{proxyTotal}</span>
         </div>
@@ -560,9 +574,11 @@ function ProxyOverviewMobile({
 
       <section className="u5-m-card flex flex-col gap-2.5 p-4">
         <div className="flex items-center justify-between gap-2">
-          <span className="u5-sec-title">{tr("代理实时吞吐")}</span>
-          <span className="u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-blue)]">
-            {tr("实时代理 {0}", fmtMbps(snap.mihomo.proxyRateMbps))}
+          <span className="u5-sec-title" title={nasProxyTip}>
+            {dualNode ? tr("NAS 代理实时吞吐") : tr("代理实时吞吐")}
+          </span>
+          <span className="u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-blue)]" title={nasProxyTip}>
+            {dualNode ? tr("NAS 代理 {0}", fmtMbps(snap.mihomo.proxyRateMbps)) : tr("实时代理 {0}", fmtMbps(snap.mihomo.proxyRateMbps))}
           </span>
         </div>
         <div className="u5-mono flex flex-wrap items-center justify-between gap-2 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
@@ -821,6 +837,11 @@ export function ProxyOverviewTab({
     />
   );
 
+  const dualNode = isDualNodeMode(resolveCapabilities(snap));
+  const nasProxyTip = dualNode
+    ? tr("仅统计经 NAS Mihomo 转发的流量，含指向该代理的局域网终端，不含终端本机独立代理")
+    : undefined;
+
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[268px_minmax(0,1fr)] overflow-hidden bg-[var(--u5-canvas)] lg:grid-cols-[312px_minmax(0,1fr)] xl:grid-cols-[328px_minmax(0,1fr)]">
       <ProxyOverviewRail
@@ -846,12 +867,14 @@ export function ProxyOverviewTab({
         <section className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">{tr("代理实时吞吐")}</span>
+              <span className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]" title={nasProxyTip}>
+                {dualNode ? tr("NAS 代理实时吞吐") : tr("代理实时吞吐")}
+              </span>
               <span className="u5-badge u5-mono bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
                 {liveSpanLabel}
               </span>
-              <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)]">
-                {tr("实时 {0}", fmtMbps(snap.mihomo.proxyRateMbps))}
+              <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)]" title={nasProxyTip}>
+                {dualNode ? tr("NAS 代理 {0}", fmtMbps(snap.mihomo.proxyRateMbps)) : tr("实时 {0}", fmtMbps(snap.mihomo.proxyRateMbps))}
               </span>
             </div>
             <div className="u5-mono flex flex-wrap items-center gap-2 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">

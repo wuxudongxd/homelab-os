@@ -44,10 +44,75 @@ func ReadFixedFile(path string, limit int64) ([]byte, error) {
 	return b, nil
 }
 
+func isWildcardHosts(hosts []string) bool {
+	for _, h := range hosts {
+		trimmed := strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
+		if strings.HasPrefix(trimmed, "*.") || trimmed == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUniqueStr(dst []string, val string) []string {
+	if val == "" {
+		return dst
+	}
+	for _, cur := range dst {
+		if cur == val {
+			return dst
+		}
+	}
+	return append(dst, val)
+}
+
+func applyCaddyRouteDirective(rt *CaddyRoute, f []string, allowImport bool) {
+	if rt == nil || len(f) == 0 {
+		return
+	}
+	switch f[0] {
+	case "reverse_proxy":
+		rt.Kind = "proxy"
+		for _, up := range f[1:] {
+			if strings.HasPrefix(up, "/") || strings.HasPrefix(up, "@") || strings.HasPrefix(up, "-") ||
+				strings.Contains(up, "{") || up == "*" {
+				continue
+			}
+			rt.Upstreams = appendUniqueStr(rt.Upstreams, up)
+		}
+	case "import":
+		if allowImport && len(f) > 1 {
+			rt.Imports = appendUniqueStr(rt.Imports, f[1])
+		}
+	case "file_server", "root":
+		if rt.Kind == "other" {
+			rt.Kind = "static"
+		}
+	case "redir":
+		if rt.Kind == "other" {
+			rt.Kind = "redirect"
+		}
+	case "flush_interval":
+		if len(f) > 1 && f[1] == "-1" {
+			rt.Streaming = true
+		}
+	}
+}
+
 // ParseCaddyfile extracts site route summaries and named snippets without exposing secrets.
+// Supports both legacy top-level site blocks and wildcard site blocks containing nested
+// `@matcher host <fqdn>` + `handle @matcher { ... }` routes (never capturing headers or env secrets).
 func ParseCaddyfile(src []byte) (routes []CaddyRoute, snippets []string) {
 	depth := 0
 	var cur *CaddyRoute
+	inWildcard := false
+	wildcardHasChildren := false
+	matchers := map[string][]string{}
+	var child *CaddyRoute
+	childDepth := 0
+	pendingMatcher := ""
+	pendingMatcherDepth := 0
+
 	for _, raw := range strings.Split(string(src), "\n") {
 		line := strings.TrimSpace(raw)
 		if i := strings.Index(line, "#"); i == 0 || i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
@@ -56,6 +121,29 @@ func ParseCaddyfile(src []byte) (routes []CaddyRoute, snippets []string) {
 		if line == "" {
 			continue
 		}
+		// Handle single-line blocks such as `handle @svc { reverse_proxy app:8080 }` or `handle { abort }`.
+		if !strings.HasSuffix(line, "{") && strings.Contains(line, "{") && strings.HasSuffix(line, "}") {
+			openIdx := strings.IndexByte(line, '{')
+			head := strings.TrimSpace(line[:openIdx])
+			inner := strings.TrimSpace(strings.TrimSuffix(line[openIdx+1:], "}"))
+			if inWildcard && depth == 1 && child == nil {
+				hf := strings.Fields(head)
+				if len(hf) >= 2 && hf[0] == "handle" && strings.HasPrefix(hf[1], "@") {
+					if hosts := matchers[hf[1]]; len(hosts) > 0 {
+						rt := CaddyRoute{Hosts: append([]string(nil), hosts...), Upstreams: []string{}, Kind: "other"}
+						applyCaddyRouteDirective(&rt, strings.Fields(inner), true)
+						if len(routes) < 200 {
+							routes = append(routes, rt)
+						}
+						wildcardHasChildren = true
+					}
+				}
+			} else if child != nil {
+				applyCaddyRouteDirective(child, strings.Fields(inner), true)
+			}
+			continue
+		}
+
 		opens := strings.HasSuffix(line, "{")
 		head := strings.TrimSpace(strings.TrimSuffix(line, "{"))
 		if depth == 0 && opens {
@@ -66,33 +154,35 @@ func ParseCaddyfile(src []byte) (routes []CaddyRoute, snippets []string) {
 			default:
 				cur = &CaddyRoute{Hosts: []string{}, Upstreams: []string{}, Kind: "other"}
 				cur.Hosts = append(cur.Hosts, strings.FieldsFunc(head, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })...)
+				inWildcard = isWildcardHosts(cur.Hosts)
+				wildcardHasChildren = false
+				matchers = map[string][]string{}
 			}
 		} else if cur != nil && depth >= 1 {
 			f := strings.Fields(head)
-			if len(f) > 0 {
-				switch f[0] {
-				case "reverse_proxy":
-					cur.Kind = "proxy"
-					for _, up := range f[1:] {
-						if !strings.HasPrefix(up, "/") && !strings.HasPrefix(up, "@") && up != "*" {
-							cur.Upstreams = append(cur.Upstreams, up)
-						}
-					}
-				case "import":
-					if depth == 1 && len(f) > 1 {
-						cur.Imports = append(cur.Imports, f[1])
-					}
-				case "file_server", "root":
-					if cur.Kind == "other" {
-						cur.Kind = "static"
-					}
-				case "redir":
-					if cur.Kind == "other" {
-						cur.Kind = "redirect"
-					}
-				case "flush_interval":
-					cur.Streaming = len(f) > 1 && f[1] == "-1"
+			switch {
+			case pendingMatcher != "" && depth > pendingMatcherDepth:
+				if len(f) >= 2 && f[0] == "host" {
+					matchers[pendingMatcher] = append(matchers[pendingMatcher], f[1:]...)
 				}
+			case inWildcard && depth == 1 && child == nil:
+				if len(f) >= 3 && strings.HasPrefix(f[0], "@") && f[1] == "host" {
+					matchers[f[0]] = append([]string(nil), f[2:]...)
+				} else if opens && len(f) == 1 && strings.HasPrefix(f[0], "@") {
+					pendingMatcher = f[0]
+					pendingMatcherDepth = depth
+				} else if opens && len(f) >= 2 && f[0] == "handle" && strings.HasPrefix(f[1], "@") {
+					if hosts := matchers[f[1]]; len(hosts) > 0 {
+						child = &CaddyRoute{Hosts: append([]string(nil), hosts...), Upstreams: []string{}, Kind: "other"}
+						childDepth = depth
+					}
+				} else if !opens {
+					applyCaddyRouteDirective(cur, f, true)
+				}
+			case child != nil && depth > childDepth:
+				applyCaddyRouteDirective(child, f, true)
+			case !inWildcard:
+				applyCaddyRouteDirective(cur, f, depth == 1)
 			}
 		}
 		if opens {
@@ -100,11 +190,24 @@ func ParseCaddyfile(src []byte) (routes []CaddyRoute, snippets []string) {
 		}
 		if line == "}" && depth > 0 {
 			depth--
-			if depth == 0 && cur != nil {
+			if pendingMatcher != "" && depth == pendingMatcherDepth {
+				pendingMatcher = ""
+			}
+			if child != nil && depth == childDepth {
 				if len(routes) < 200 {
+					routes = append(routes, *child)
+				}
+				child = nil
+				wildcardHasChildren = true
+			}
+			if depth == 0 && cur != nil {
+				if (!inWildcard || !wildcardHasChildren) && len(routes) < 200 {
 					routes = append(routes, *cur)
 				}
 				cur = nil
+				inWildcard = false
+				wildcardHasChildren = false
+				matchers = nil
 			}
 		}
 	}

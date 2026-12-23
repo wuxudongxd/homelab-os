@@ -3,6 +3,7 @@ package hardware
 import (
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +40,11 @@ type SmartCache struct {
 
 // SmartDevices maps the console's disk IDs to the physical devices configured for this site.
 func SmartDevices(site *config.SiteConfig) map[string]string {
+	return SmartDevicesWith(site, DefaultStorageResolver())
+}
+
+// SmartDevicesWith builds the SMART query map using the provided StorageResolver.
+func SmartDevicesWith(site *config.SiteConfig, resolver StorageResolver) map[string]string {
 	out := map[string]string{}
 	primary, secondary := TrackedBlockDevices(site)
 	if ctrl := nvmeControllerName(primary); ctrl != "" {
@@ -47,9 +53,56 @@ func SmartDevices(site *config.SiteConfig) map[string]string {
 		out["nvme"] = "/dev/" + primary
 	}
 	if secondary != "" {
-		out["sata"] = "/dev/" + secondary
+		if ctrl := nvmeControllerName(secondary); ctrl != "" {
+			out["sata"] = "/dev/" + ctrl
+		} else {
+			out["sata"] = "/dev/" + secondary
+		}
+	}
+	if site != nil && len(site.StorageVolumes) > 0 {
+		mounts := resolver.parseMounts()
+		for _, vol := range site.StorageVolumes {
+			res := resolver.resolveMountWithMap(mounts, vol.Mount, vol.BlockDev)
+			if res.SmartDev == "" {
+				continue
+			}
+			key := vol.SmartID
+			if key == "" {
+				key = vol.ID
+			}
+			if key != "" {
+				out[key] = res.SmartDev
+			}
+			if vol.ID != "" {
+				if _, exists := out[vol.ID]; !exists {
+					out[vol.ID] = res.SmartDev
+				}
+			}
+			if res.DriveBus == "nvme" {
+				if ctrl := nvmeControllerName(res.PhysicalDev); ctrl != "" {
+					if _, exists := out[ctrl]; !exists {
+						out[ctrl] = res.SmartDev
+					}
+				}
+			}
+		}
 	}
 	return out
+}
+
+func isNVMeSmartDevice(dev string) bool {
+	return strings.HasPrefix(filepath.Base(strings.TrimSpace(dev)), "nvme")
+}
+
+func shouldCheckStandbyBeforeSmart(disk, dev string) bool {
+	if isNVMeSmartDevice(dev) {
+		return false
+	}
+	if disk == "sata" {
+		return true
+	}
+	base := config.BlockBaseName(dev)
+	return isBlockRotational("/sys", base, detectDriveBus("/sys", base))
 }
 
 // ParseSmartAttrs parses ATA table lines or NVMe health lines from smartctl output.
@@ -133,8 +186,9 @@ func HandleSmart(w http.ResponseWriter, r *http.Request, deps SmartDeps) {
 	deps.Cache.mu.Lock()
 	cached, hit := deps.Cache.last[disk]
 	deps.Cache.mu.Unlock()
+	checkStandby := shouldCheckStandbyBeforeSmart(disk, dev)
 	fresh := hit && time.Since(time.UnixMilli(cached.ReadAt)) < 5*time.Minute
-	if fresh && disk != "sata" {
+	if fresh && !checkStandby {
 		httpx.WriteJSON(w, cached)
 		return
 	}
@@ -144,7 +198,7 @@ func HandleSmart(w http.ResponseWriter, r *http.Request, deps SmartDeps) {
 	}
 	defer func() { <-deps.ProbeSlot }()
 	rep := SmartReport{Disk: disk, State: "active", Attrs: []SmartAttr{}}
-	if disk == "sata" {
+	if checkStandby {
 		out, err := deps.Run(r.Context(), ToolCmd{Class: "probe", Name: "hdparm", Args: []string{"-C", dev}, Timeout: 3 * time.Second, MaxOut: 4096})
 		rep.State = "unknown"
 		if err == nil {
@@ -166,7 +220,7 @@ func HandleSmart(w http.ResponseWriter, r *http.Request, deps SmartDeps) {
 		}
 	}
 	args := []string{"-A", dev}
-	if disk == "sata" {
+	if checkStandby {
 		args = []string{"-n", "standby", "-A", dev}
 	}
 	out, err := deps.Run(r.Context(), ToolCmd{Class: "probe", Name: "smartctl", Args: args, Timeout: 10 * time.Second, MaxOut: 64 << 10})
@@ -183,7 +237,7 @@ func HandleSmart(w http.ResponseWriter, r *http.Request, deps SmartDeps) {
 		httpx.WriteAPIError(w, http.StatusBadGateway, httpx.CodeBadGateway, "未读到 S.M.A.R.T. 属性")
 		return
 	}
-	if disk == "sata" && deps.ObserveSATAHeat != nil {
+	if checkStandby && deps.ObserveSATAHeat != nil {
 		// Use only an already requested reading from an awake disk.
 		for _, attr := range rep.Attrs {
 			if attr.ID == 194 {

@@ -66,16 +66,21 @@ func AddBluetoothNames(s *BTSnapshot, dir string) {
 	var areas struct {
 		Data struct {
 			Areas []struct {
-				ID   string `json:"area_id"`
-				Name string
+				ID     string `json:"id"`
+				AreaID string `json:"area_id"`
+				Name   string `json:"name"`
 			}
 		}
 	}
 	rooms := make(map[string]string)
 	if registryFile(root, "core.area_registry", 128<<10, &areas) {
 		for _, a := range areas.Data.Areas {
-			if a.ID != "" {
-				rooms[a.ID] = registryLabel(a.Name)
+			key := a.ID
+			if key == "" {
+				key = a.AreaID
+			}
+			if key != "" {
+				rooms[key] = registryLabel(a.Name)
 			}
 		}
 	}

@@ -9,6 +9,7 @@ import {
   IconWifi as Wifi,
 } from "../v5/KubaiIcons";
 import type { ApRadioNode, ClientDevice, NetworkSnapshot } from "../../types/network";
+import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities";
 import { formatClientRate } from "../../engine/formatters";
 import { wifiSignalTextClass } from "../../lib/signalTone";
 import { IspCarrierLogo } from "../IspCarrierLogo";
@@ -32,6 +33,7 @@ export interface MobileTopologyTreeProps {
   bandFilter: "all" | "wired" | "5g" | "2.4g" | "iot";
   query: string;
   onSelectClient: (clientId: string) => void;
+  onOpenHardware?: () => void;
   spotlightId?: string | null;
   onSpotlight?: (clientId: string | null) => void;
   showOnline?: boolean;
@@ -315,18 +317,95 @@ function MobileApBranchCard({
   );
 }
 
+function MobileDualNodeHostCard({
+  snap,
+  chassisProfile,
+  hostIp,
+  hostUplink,
+  hostActive,
+  onOpenHardware,
+}: {
+  snap: NetworkSnapshot;
+  chassisProfile: "n150-6port" | "beelink-eq13";
+  hostIp: string;
+  hostUplink: NetworkSnapshot["ports"][number] | undefined;
+  hostActive: boolean;
+  onOpenHardware?: () => void;
+}) {
+  return (
+    <div className="relative">
+      <span
+        aria-hidden="true"
+        className={`absolute -left-[13px] top-[29px] h-[6px] w-[6px] rounded-full ${
+          hostActive ? "bg-[var(--u5-blue)]" : "bg-[var(--u5-ok)]"
+        }`}
+      />
+      <span
+        aria-hidden="true"
+        className="absolute -left-[9px] top-[31.5px] h-[1.5px] w-[9px] bg-[var(--u5-border-strong)]"
+      />
+      <button
+        type="button"
+        onClick={() => onOpenHardware?.()}
+        className="u5-m-card flex min-h-[64px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[var(--u5-hover)]"
+      >
+        <div className="shrink-0">
+          <HardwareGlyph
+            kind={chassisProfile === "beelink-eq13" ? "homelab-eq13" : "gateway"}
+            ports={snap.ports}
+            chassisProfile={chassisProfile}
+            size="sm"
+          />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+              {snap.router.model || tr("HomeLab 服务器")}
+            </span>
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--u5-ok)]" />
+          </div>
+          <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+            {[
+              hostIp,
+              hostUplink && hostUplink.speedMbps > 0
+                ? `${hostUplink.speedMbps >= 1000 ? `${hostUplink.speedMbps / 1000}G` : `${hostUplink.speedMbps}M`}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" / ") || tr("主服务器")}
+          </div>
+        </div>
+        <div className="u5-mono shrink-0 text-right text-[length:var(--u5-fs-xs)]">
+          <div className={hostActive ? "text-[var(--rate-up)]" : "text-[var(--u5-ink-3)]/70"}>
+            ↑{rateLabel(hostUplink?.txMbps, true)}
+          </div>
+          <div className={hostActive ? "text-[var(--rate-down)]" : "text-[var(--u5-ink-3)]/70"}>
+            ↓{rateLabel(hostUplink?.rxMbps, true)}
+          </div>
+        </div>
+        {onOpenHardware && <ChevronRight size={15} className="shrink-0 text-[var(--u5-ink-3)]" />}
+      </button>
+    </div>
+  );
+}
+
 export function MobileTopologyTree({
   snap,
   groupBy = "type",
   bandFilter,
   query,
   onSelectClient,
+  onOpenHardware,
   showOnline = true,
   showOffline = false,
   onlyActiveRate = false,
   uplinkFilter = "all",
 }: MobileTopologyTreeProps) {
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const caps = resolveCapabilities(snap);
+  const gwRouter = snap.gatewayRouter;
+  const dualNode = isDualNodeMode(caps) && Boolean(gwRouter);
+  const hostIp = snap.router.hostIp?.trim() || "";
 
   const onlineClients = useMemo(
     () =>
@@ -342,9 +421,18 @@ export function MobileTopologyTree({
   );
 
   const { wiredDirect, apBranches, directBuckets } = useMemo(() => {
-    const { livingGroups, wiredDirect: wired, bedroomClients } = groupTopologyClients(onlineClients, groupBy);
+    const { livingGroups, wiredDirect: rawWired, bedroomClients } = groupTopologyClients(onlineClients, groupBy);
+    const wired = dualNode && hostIp ? rawWired.filter((c) => c.ip !== hostIp) : rawWired;
     const allWireless = [...livingGroups.flatMap((g) => g.clients), ...bedroomClients];
-    const apNodes = snap.apNodes ?? [];
+    const rawApNodes = snap.apNodes ?? [];
+    const apNodes = dualNode && gwRouter
+      ? rawApNodes.filter((ap) => {
+          if (ap.ip && gwRouter.ip && ap.ip === gwRouter.ip) return false;
+          if (ap.mac && gwRouter.mac && ap.mac.toUpperCase() === gwRouter.mac.toUpperCase()) return false;
+          if (rawApNodes.length === 1 && !/mesh/i.test(`${ap.model} ${ap.backhaul}`)) return false;
+          return true;
+        })
+      : rawApNodes;
     if (apNodes.length === 0) {
       return {
         wiredDirect: wired,
@@ -379,7 +467,7 @@ export function MobileTopologyTree({
       apBranches: branches,
       directBuckets: buildBuckets(unassigned, groupBy),
     };
-  }, [onlineClients, groupBy, snap.apNodes]);
+  }, [onlineClients, groupBy, snap.apNodes, dualNode, gwRouter, hostIp]);
 
   const forceExpand =
     Boolean(query.trim()) ||
@@ -423,8 +511,22 @@ export function MobileTopologyTree({
 
   const wiredRates = useMemo(() => measuredRates(wiredDirect), [wiredDirect]);
   const wiredActive = (wiredRates.rxMbps ?? 0) + (wiredRates.txMbps ?? 0) > 0.0005;
-  const upPortCount = snap.ports.filter((p) => p.status !== "down").length;
-  const gwTitle = snap.router.model ? snap.router.model.split(" ")[0] : tr("主路由");
+  const hostUplink =
+    snap.ports.find((p) => p.role === "UPLINK" && p.status !== "down") ??
+    snap.ports.find((p) => p.status !== "down");
+  const hostActive = (hostUplink?.rxMbps ?? 0) + (hostUplink?.txMbps ?? 0) > 0.0005;
+  const gwPorts = dualNode && gwRouter?.ports ? gwRouter.ports : null;
+  const upPortCount = gwPorts
+    ? gwPorts.filter((p) => p.linkUp).length
+    : snap.ports.filter((p) => p.status !== "down").length;
+  const totalPortCount = gwPorts ? gwPorts.length : snap.ports.length;
+  const gwTitle = dualNode && gwRouter
+    ? gwRouter.name || gwRouter.model
+    : snap.router.model
+      ? snap.router.model.split(" ")[0]
+      : tr("主路由");
+  const wanUp = gwRouter?.wanUpMbps ?? snap.router.wan1UpMbps;
+  const wanDown = gwRouter?.wanDownMbps ?? snap.router.wan1DownMbps;
 
   return (
     <>
@@ -433,13 +535,17 @@ export function MobileTopologyTree({
         aria-label={tr("网络拓扑结构")}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-[var(--u5-m-bg)] px-4 pt-1 pb-6"
       >
-        {/* Top WAN Node */}
+        {/* Top WAN / Optical Modem Node */}
         <div className="u5-m-card flex min-h-[54px] items-center justify-between gap-3 px-3.5 py-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={26} />
+            {dualNode || snap.router.modemLabel || !snap.router.ispCarrierId || snap.router.ispCarrierId === "other" ? (
+              <HardwareGlyph kind="modem-ont" size="sm" />
+            ) : (
+              <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={26} />
+            )}
             <div className="min-w-0">
               <div className="truncate text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-                {snap.router.ispDisplay || snap.router.ispName || tr("WAN 互联网")}
+                {snap.router.modemLabel || snap.router.ispDisplay || snap.router.ispName || tr("WAN 互联网")}
               </div>
               <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
                 {snap.router.wanIp || (snap.wanOnline ? tr("WAN1 在线") : tr("WAN 未连接"))}
@@ -464,24 +570,31 @@ export function MobileTopologyTree({
         </div>
 
         {/* Animated Vertical Flow Link: WAN -> Gateway */}
-        <FlowVerticalConnector txMbps={snap.router.wan1UpMbps} rxMbps={snap.router.wan1DownMbps} />
+        <FlowVerticalConnector txMbps={wanUp} rxMbps={wanDown} />
 
         {/* Gateway Node */}
         <div className="u5-m-card flex min-h-[72px] items-center gap-3 px-3.5 py-3">
           <div className="shrink-0">
-            <HardwareGlyph kind="gateway" ports={snap.ports} size="md" />
+            <HardwareGlyph
+              kind={dualNode ? "router-be3600" : "gateway"}
+              ports={dualNode ? undefined : snap.ports}
+              chassisProfile={caps.chassisProfile}
+              size="md"
+            />
           </div>
           <div className="min-w-0 flex-1">
             <div className="truncate text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
               {gwTitle}
             </div>
             <div className="u5-mono truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-              {tr("{0} 台在线 / {1}/{2} 网口", onlineClients.length, upPortCount, snap.ports.length)}
+              {dualNode && gwRouter?.ip
+                ? `${gwRouter.ip} / ${tr("{0} 台在线", onlineClients.length)}`
+                : tr("{0} 台在线 / {1}/{2} 网口", onlineClients.length, upPortCount, totalPortCount)}
             </div>
           </div>
           <div className="u5-mono flex shrink-0 flex-col items-end gap-0.5 text-right text-[length:var(--u5-fs-sm)] font-semibold leading-tight">
-            <span className="text-[var(--rate-up)]">↑ {formatClientRate(snap.router.wan1UpMbps)}</span>
-            <span className="text-[var(--rate-down)]">↓ {formatClientRate(snap.router.wan1DownMbps)}</span>
+            <span className="text-[var(--rate-up)]">↑ {formatClientRate(wanUp)}</span>
+            <span className="text-[var(--rate-down)]">↓ {formatClientRate(wanDown)}</span>
           </div>
         </div>
 
@@ -491,6 +604,18 @@ export function MobileTopologyTree({
             aria-hidden="true"
             className="absolute bottom-7 left-[9px] -top-3 w-[1.5px] bg-[var(--u5-border-strong)]"
           />
+
+          {/* Always-visible HomeLab Host Server Node in Dual-Node Mode */}
+          {dualNode && (
+            <MobileDualNodeHostCard
+              snap={snap}
+              chassisProfile={caps.chassisProfile}
+              hostIp={hostIp}
+              hostUplink={hostUplink}
+              hostActive={hostActive}
+              onOpenHardware={onOpenHardware}
+            />
+          )}
 
           {/* Wired Direct Branch */}
           {wiredDirect.length > 0 && (
@@ -571,7 +696,7 @@ export function MobileTopologyTree({
               <div className="u5-m-card">
                 <div className="flex min-h-[52px] items-center justify-between px-3.5 py-2.5">
                   <span className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-                    {tr("其他无线终端")}
+                    {dualNode ? tr("无线终端") : tr("其他无线终端")}
                   </span>
                   <span className="u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">
                     {tr("{0} 台", directBuckets.reduce((sum, b) => sum + b.clients.length, 0))}

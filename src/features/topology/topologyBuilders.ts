@@ -1,6 +1,7 @@
 import { tr } from "../../i18n/index.ts";
-import type { ApRadioNode, ClientDevice, NetworkSnapshot } from "../../types/network";
-import { phoneTree } from "../../components/observe/topologyLayout";
+import type { ApRadioNode, ClientDevice, EthernetPort, NetworkSnapshot } from "../../types/network.ts";
+import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities.ts";
+import { phoneTree } from "../../components/observe/topologyLayout.ts";
 import {
   buildBuckets,
   formatClientLinkTag,
@@ -10,7 +11,7 @@ import {
   type TopoEdge,
   type TopoNode,
   type TopologyGroupBy,
-} from "./topologyTypes";
+} from "./topologyTypes.ts";
 
 interface ApBranchModel {
   ap: ApRadioNode;
@@ -43,12 +44,30 @@ interface LayoutMetrics {
   startCursor: number;
 }
 
+function isGatewayApNode(ap: ApRadioNode, snap: NetworkSnapshot): boolean {
+  const gw = snap.gatewayRouter;
+  if (!gw) return false;
+  if (ap.ip && gw.ip && ap.ip === gw.ip) return true;
+  if (ap.mac && gw.mac && ap.mac.toUpperCase() === gw.mac.toUpperCase()) return true;
+  return snap.apNodes.length === 1 && !/mesh/i.test(`${ap.model} ${ap.backhaul}`);
+}
+
+function findHostUplinkPort(ports: EthernetPort[]): EthernetPort | undefined {
+  return (
+    ports.find((p) => p.role === "UPLINK" && p.status !== "down") ??
+    ports.find((p) => p.status !== "down") ??
+    ports.find((p) => p.role === "UPLINK")
+  );
+}
+
 function partitionByApNodes(
   snap: NetworkSnapshot,
   wirelessClients: ClientDevice[],
   groupBy: TopologyGroupBy,
+  dualNode: boolean,
 ) {
-  const apNodes = snap.apNodes ?? [];
+  const allApNodes = snap.apNodes ?? [];
+  const apNodes = dualNode ? allApNodes.filter((ap) => !isGatewayApNode(ap, snap)) : allApNodes;
   if (apNodes.length === 0) {
     return { apBranches: [] as ApBranchModel[], directBuckets: buildBuckets(wirelessClients, groupBy) };
   }
@@ -85,6 +104,7 @@ function partitionByApNodes(
 }
 
 function computeTreeLayout(
+  hasHostHero: boolean,
   wiredDirect: ClientDevice[],
   directBuckets: LivingBucketModel[],
   apBranches: ApBranchModel[],
@@ -93,6 +113,13 @@ function computeTreeLayout(
 ) {
   let cursor = metrics.startCursor;
   const anchorPositions: number[] = [];
+
+  let hostHeroCenter = cursor;
+  if (hasHostHero && !collapsed.gateway) {
+    hostHeroCenter = cursor;
+    anchorPositions.push(hostHeroCenter);
+    cursor += metrics.pitch + metrics.wiredGap;
+  }
 
   const hasWired = wiredDirect.length > 0 && !collapsed.gateway;
   const wiredVisible = hasWired && !collapsed["router-wired"] ? wiredDirect : [];
@@ -150,7 +177,18 @@ function computeTreeLayout(
     }
   }
 
-  return { hasWired, wiredVisible, wiredCenter, wiredLeafPositions, directLayouts, apLayouts, anchorPositions, cursor };
+  return {
+    hasHostHero: hasHostHero && !collapsed.gateway,
+    hostHeroCenter,
+    hasWired,
+    wiredVisible,
+    wiredCenter,
+    wiredLeafPositions,
+    directLayouts,
+    apLayouts,
+    anchorPositions,
+    cursor,
+  };
 }
 
 function makeWiredNode(x: number, y: number, count: number, rxMbps?: number, txMbps?: number): TopoNode {
@@ -222,20 +260,28 @@ function makeClientNode(c: ClientDevice, x: number, y: number, withLinkSubtitle:
 }
 
 function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
-  const { snap, groupBy, livingGroups, wiredDirect, bedroomClients, onlineCount, collapsed, narrow } = input;
+  const { snap, groupBy, livingGroups, wiredDirect: rawWiredDirect, bedroomClients, onlineCount, collapsed, narrow } = input;
+  const caps = resolveCapabilities(snap);
+  const gwRouter = snap.gatewayRouter;
+  const dualNode = isDualNodeMode(caps) && Boolean(gwRouter);
+  const hostIp = snap.router.hostIp?.trim() || "";
+  const wiredDirect = dualNode && hostIp
+    ? rawWiredDirect.filter((c) => c.ip !== hostIp)
+    : rawWiredDirect;
   const outNodes: TopoNode[] = [];
   const outEdges: TopoEdge[] = [];
-  const totalDown = snap.router.wan1DownMbps;
-  const totalUp = snap.router.wan1UpMbps;
+  const totalDown = gwRouter?.wanDownMbps ?? snap.router.wan1DownMbps;
+  const totalUp = gwRouter?.wanUpMbps ?? snap.router.wan1UpMbps;
   const { rxMbps: wiredDown, txMbps: wiredUp } = measuredRates(wiredDirect);
 
   const allWireless = [...livingGroups.flatMap((g) => g.clients), ...bedroomClients];
-  const { apBranches, directBuckets } = partitionByApNodes(snap, allWireless, groupBy);
+  const { apBranches, directBuckets } = partitionByApNodes(snap, allWireless, groupBy, dualNode);
   const hasAp = apBranches.length > 0;
 
   const padH = narrow ? 32 : 50;
   const ssidGapH = narrow ? 0 : 30;
   const layout = computeTreeLayout(
+    dualNode,
     wiredDirect,
     directBuckets,
     apBranches,
@@ -285,11 +331,19 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
 
   const ispPos = pt(isVertical ? 58 : 92, rootPos);
   const gwPos = pt(isVertical ? 204 : 310, rootPos);
+  const useModemGlyph =
+    dualNode ||
+    Boolean(snap.router.modemLabel) ||
+    !snap.router.ispCarrierId ||
+    snap.router.ispCarrierId === "other";
   const isp: TopoNode = {
     id: "isp",
     ...ispPos,
-    title: "Internet (WAN)",
-    kind: "isp",
+    title: snap.router.modemLabel || (dualNode ? snap.router.ispDisplay || tr("光猫 / WAN") : "Internet (WAN)"),
+    ...(dualNode && (gwRouter?.wanGateway || snap.router.wanGateway)
+      ? { subtitle: gwRouter?.wanGateway || snap.router.wanGateway }
+      : {}),
+    kind: useModemGlyph ? "modem-ont" : "isp",
     carrierId: snap.router.ispCarrierId,
     rxMbps: totalDown,
     txMbps: totalUp,
@@ -298,11 +352,16 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
   const gw: TopoNode = {
     id: "gateway",
     ...gwPos,
-    title: snap.router.model ? snap.router.model.split(" ")[0] : tr("主路由"),
-    kind: "gateway",
+    title: dualNode && gwRouter
+      ? gwRouter.name || gwRouter.model
+      : snap.router.model
+        ? snap.router.model.split(" ")[0]
+        : tr("主路由"),
+    ...(dualNode && gwRouter?.ip ? { subtitle: gwRouter.ip } : {}),
+    kind: dualNode ? "router-be3600" : "gateway",
     rxMbps: totalDown,
     txMbps: totalUp,
-    online: true,
+    online: dualNode && gwRouter ? gwRouter.online : true,
     collapsibleKey: "gateway",
     collapsedCount: onlineCount,
   };
@@ -335,6 +394,26 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
   };
 
   if (!collapsed.gateway) {
+    if (layout.hasHostHero) {
+      const uplink = findHostUplinkPort(snap.ports);
+      const hp = pt(directSsidDepth, layout.hostHeroCenter);
+      const hostNode: TopoNode = {
+        id: "homelab-host",
+        x: hp.x,
+        y: hp.y,
+        title: snap.router.model || tr("HomeLab 服务器"),
+        subtitle: hostIp || (uplink && uplink.speedMbps > 0 ? `${uplink.speedMbps >= 1000 ? `${uplink.speedMbps / 1000}G` : `${uplink.speedMbps}M`}` : undefined),
+        kind: caps.chassisProfile === "beelink-eq13" ? "homelab-eq13" : "gateway",
+        rxMbps: uplink?.rxMbps,
+        txMbps: uplink?.txMbps,
+        online: snap.freshness !== "stale",
+        clientId: "homelab-host",
+        actionKind: "hardware",
+      };
+      outNodes.push(hostNode);
+      pushEdge("e-gw-homelab-host", gw, hostNode, gwOut, isVertical ? 34 : 46, uplink?.rxMbps, uplink?.txMbps);
+    }
+
     if (layout.hasWired) {
       const wp = pt(directSsidDepth, layout.wiredCenter);
       const wiredNode = makeWiredNode(wp.x, wp.y, wiredDirect.length, wiredDown, wiredUp);

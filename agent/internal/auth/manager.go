@@ -90,17 +90,18 @@ type rateBucket struct {
 }
 
 type Manager struct {
-	path            string
-	mu              sync.Mutex
-	lastChecked     time.Time
-	lastModTime     time.Time
-	lastSize        int64
-	hasFile         bool
-	missingReported bool
-	onAuthMissing   func(path string)
-	cfg             *ParsedConfig
-	rateBuckets     map[string]*rateBucket
-	loginSem        chan struct{}
+	path                       string
+	mu                         sync.Mutex
+	lastChecked                time.Time
+	lastModTime                time.Time
+	lastSize                   int64
+	hasFile                    bool
+	missingReported            bool
+	proxySecretMissingReported bool
+	onAuthMissing              func(path string)
+	cfg                        *ParsedConfig
+	rateBuckets                map[string]*rateBucket
+	loginSem                   chan struct{}
 }
 
 func NewManager(dataDir string) *Manager {

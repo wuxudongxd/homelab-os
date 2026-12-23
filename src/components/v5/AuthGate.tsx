@@ -2,28 +2,166 @@ import { tr } from "../../i18n/index.ts";
 import React, { useEffect, useRef, useState } from "react";
 import { HomeLabBrandH } from "./UniFiPrimitives";
 import { expectObject, httpRaw } from "../../lib/http";
+import type { AuthSessionInfo } from "../../types/network";
 
-interface AuthGateProps {
-  onUnlocked: () => void;
+interface SsoReauthGateProps {
+  authInfo?: AuthSessionInfo | null;
+  onRetry?: () => void;
 }
 
 /**
- * Minimalist LAN access gate for non-whitelisted devices:
- * Brand logo + single large-radius pill password input (no button, press Enter/Go to unlock).
+ * Authelia SSO mid-session re-authentication gate (401 expiry).
+ * Never shows a local password field when authMode === "authelia".
  */
-export function AuthGate({ onUnlocked }: AuthGateProps) {
+export function SsoReauthGate({ authInfo, onRetry }: SsoReauthGateProps) {
+  const [redirecting, setRedirecting] = useState(false);
+
+  const handleReauth = () => {
+    setRedirecting(true);
+    if (authInfo?.loginUrl) {
+      window.location.assign(authInfo.loginUrl);
+      return;
+    }
+    window.location.reload();
+  };
+
+  return (
+    <div className="fixed inset-0 flex flex-col items-center justify-center bg-[var(--u5-canvas)] px-6 text-center text-[var(--u5-ink)] select-none">
+      <div className="-mt-10 flex w-full max-w-[300px] flex-col items-center">
+        <div className="mb-7 opacity-95">
+          <HomeLabBrandH size={48} />
+        </div>
+        <h1 className="text-[length:var(--u5-fs-lg)] font-semibold tracking-tight text-[var(--u5-ink)]">
+          {tr("会话已过期")}
+        </h1>
+        <div className="mt-6 flex w-full flex-col gap-2.5">
+          <button
+            type="button"
+            disabled={redirecting}
+            onClick={handleReauth}
+            className="u5-btn u5-btn-primary !min-h-[44px] w-full justify-center"
+          >
+            {redirecting ? tr("正在跳转认证…") : tr("重新登录 Authelia")}
+          </button>
+          {onRetry && (
+            <button
+              type="button"
+              disabled={redirecting}
+              onClick={onRetry}
+              className="u5-btn u5-btn-secondary !min-h-[44px] w-full justify-center"
+            >
+              {tr("重试连接")}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface SsoForbiddenGateProps {
+  authInfo?: AuthSessionInfo | null;
+  onLogout?: () => Promise<void> | void;
+}
+
+/**
+ * Authelia SSO group permission denied gate (HTTP 403 JSON).
+ * Displays authenticated identity + denial reason and logs out cleanly via server logoutUrl.
+ */
+export function SsoForbiddenGate({ authInfo, onLogout }: SsoForbiddenGateProps) {
+  const [loggingOut, setLoggingOut] = useState(false);
+  const identity =
+    authInfo?.displayName && authInfo.user && authInfo.displayName !== authInfo.user
+      ? `${authInfo.displayName} (${authInfo.user})`
+      : authInfo?.displayName || authInfo?.user || "";
+  const reason = authInfo?.error || tr("当前账号所在用户组无权访问此控制台");
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      if (onLogout) {
+        await onLogout();
+      } else if (authInfo?.logoutUrl) {
+        window.location.assign(authInfo.logoutUrl);
+      }
+    } catch (err) {
+      console.warn("[SsoForbiddenGate] logout failed:", err);
+      if (authInfo?.logoutUrl) {
+        window.location.assign(authInfo.logoutUrl);
+      } else {
+        setLoggingOut(false);
+      }
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 flex flex-col items-center justify-center bg-[var(--u5-canvas)] px-6 text-center text-[var(--u5-ink)] select-none">
+      <div className="-mt-10 flex w-full max-w-[320px] flex-col items-center">
+        <div className="mb-7 opacity-95">
+          <HomeLabBrandH size={48} />
+        </div>
+        <h1 className="text-[length:var(--u5-fs-lg)] font-semibold tracking-tight text-[var(--u5-ink)]">
+          {tr("无权访问控制台")}
+        </h1>
+        {identity && (
+          <div className="mt-2.5 text-[length:var(--u5-fs-base)] font-medium text-[var(--u5-ink-2)]">
+            {identity}
+          </div>
+        )}
+        <div className="mt-1.5 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]" role="alert">
+          {reason}
+        </div>
+        <div className="mt-6 flex w-full flex-col gap-2.5">
+          <button
+            type="button"
+            disabled={loggingOut}
+            onClick={() => void handleLogout()}
+            className="u5-btn u5-btn-secondary !min-h-[44px] w-full justify-center"
+          >
+            {loggingOut ? tr("正在退出…") : tr("退出并切换账号")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface AuthGateProps {
+  onUnlocked: () => void;
+  authInfo?: AuthSessionInfo | null;
+  onRetry?: () => void;
+  onLogout?: () => Promise<void> | void;
+}
+
+/**
+ * Access gate:
+ * - In Authelia SSO mode, dispatches cleanly to SsoForbiddenGate (403) or SsoReauthGate (401).
+ * - In local / hybrid mode, renders the minimalist single-pill password input.
+ */
+export function AuthGate({ onUnlocked, authInfo, onRetry, onLogout }: AuthGateProps) {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [shakeSeq, setShakeSeq] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const isAuthelia = authInfo?.authMode === "authelia";
+
   useEffect(() => {
+    if (isAuthelia) return;
     const id = window.setTimeout(() => {
       inputRef.current?.focus();
     }, 60);
     return () => window.clearTimeout(id);
-  }, []);
+  }, [isAuthelia]);
+
+  if (isAuthelia) {
+    if (authInfo.forbidden) {
+      return <SsoForbiddenGate authInfo={authInfo} onLogout={onLogout} />;
+    }
+    return <SsoReauthGate authInfo={authInfo} onRetry={onRetry} />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

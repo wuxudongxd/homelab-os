@@ -11,6 +11,7 @@ import type { FloorplanViewMode, HeatBand } from "./floorplanCalc";
 
 export function FloorplanControls({
   viewMode,
+  walkTestEnabled = true,
   heatBand,
   onHeatBandChange,
   isMoved,
@@ -29,6 +30,7 @@ export function FloorplanControls({
   surveyClientOptions,
 }: {
   viewMode: FloorplanViewMode;
+  walkTestEnabled?: boolean;
   heatBand: HeatBand;
   onHeatBandChange: (band: HeatBand) => void;
   isMoved: boolean;
@@ -93,10 +95,12 @@ export function FloorplanControls({
               <X size={13} />
             </button>
           )}
-          <button type="button" onClick={() => onSwitchViewMode("survey")} className="u5-btn u5-btn-secondary">
-            <Crosshair size={13} />
-            <span>{tr("点测")}</span>
-          </button>
+          {walkTestEnabled && (
+            <button type="button" onClick={() => onSwitchViewMode("survey")} className="u5-btn u5-btn-secondary">
+              <Crosshair size={13} />
+              <span>{tr("点测")}</span>
+            </button>
+          )}
         </div>
       </div>
     );

@@ -1,7 +1,7 @@
 import { tr } from "../../i18n/index.ts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NetworkSnapshot } from "../../types/network";
-import { activeAppsOf, createLiveBaseSnapshot } from "../../engine/liveAdapter";
+import { activeAppsOf, createLiveBaseSnapshot, dataVolumes } from "../../engine/liveAdapter";
 import { fetchObservePings, type PingProbeItem } from "../../engine/policy6Api";
 import { pollVisible } from "../../engine/visiblePolling";
 import { dayBytesOf, useClientDayBytes } from "../clients/ClientUi";
@@ -45,6 +45,9 @@ function formatChartTime(at?: number): string {
 }
 
 const selectOverviewSlice = (s: TelemetryState) => ({
+  platformMode: s.snap.platformMode,
+  capabilities: s.snap.capabilities,
+  gatewayRouter: s.snap.gatewayRouter,
   router: s.snap.router,
   ports: s.snap.ports,
   apNodes: s.snap.apNodes,
@@ -179,12 +182,13 @@ export function OverviewV5(props: OverviewV5Props) {
   const fallbackTotal =
     typeof proxyGb === "number" && typeof directGb === "number" ? proxyGb + directGb : 0;
   const total24hGb = snap.traffic24h && snap.traffic24h.total > 0 ? snap.traffic24h.total / 1073741824 : fallbackTotal;
-  const proxySharePct =
+  const rawProxySharePct =
     snap.traffic24h && snap.traffic24h.total > 0
       ? Math.round((snap.traffic24h.proxy / snap.traffic24h.total) * 1000) / 10
       : fallbackTotal > 0 && typeof proxyGb === "number"
         ? Math.round((proxyGb / fallbackTotal) * 1000) / 10
         : 0;
+  const proxySharePct = Math.max(0, Math.min(100, rawProxySharePct));
 
   const bandClients = useMemo(
     () => wifiClients.filter((c) => (wifiBand === "5G" ? c.band === "5g" : c.band !== "5g")),
@@ -218,8 +222,9 @@ export function OverviewV5(props: OverviewV5Props) {
     [onlineClients, clientVolume],
   );
 
-  const nvmeDrive = snap.storage.find((d) => d.interface.includes("NVMe")) ?? snap.storage[0];
-  const sataDrive = snap.storage.find((d) => d.interface.includes("SATA")) ?? snap.storage[1];
+  const volumes = dataVolumes(snap.storage);
+  const nvmeDrive = volumes.find((d) => d.interface.includes("NVMe")) ?? volumes[0] ?? snap.storage[0];
+  const sataDrive = volumes.find((d) => d.interface.includes("SATA")) ?? volumes.find((d) => d.id !== nvmeDrive?.id);
   const usLatency = snap.usNodes[0]?.latencyMs;
   const measured = useMemo(
     () => bandClients.filter((c) => typeof c.signalDbm === "number" && c.signalDbm < 0),

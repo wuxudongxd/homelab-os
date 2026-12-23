@@ -218,3 +218,107 @@ func TestRootsFromSiteAndHelpers(t *testing.T) {
 		t.Fatal("preview/mime classification mismatch")
 	}
 }
+
+func TestFnOSSubdirMountPointAndProtectedPaths(t *testing.T) {
+	tmp := t.TempDir()
+	realTmp, err := filepath.EvalSymlinks(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol1Mount := filepath.Join(realTmp, "vol1")
+	vol1Base := filepath.Join(vol1Mount, "1000")
+	for _, d := range []string{
+		filepath.Join(vol1Base, "Photos"),
+		filepath.Join(vol1Base, "Docker", "Gateway", "secrets"),
+		filepath.Join(vol1Base, ".@#local"),
+		filepath.Join(vol1Base, "@snapshot"),
+		filepath.Join(vol1Base, "nested-mnt", "sub"),
+		filepath.Join(vol1Base, "nested-prot", "vault"),
+	} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{
+		filepath.Join(vol1Base, "Photos", "trip.jpg"),
+		filepath.Join(vol1Base, "Docker", "Gateway", "secrets", "caddy.env"),
+		filepath.Join(vol1Base, ".@#local", "meta.txt"),
+		filepath.Join(vol1Base, "@snapshot", "snap.txt"),
+		filepath.Join(vol1Base, "Photos", "secrets", "token.txt"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	site := &config.SiteConfig{
+		StorageMounts: config.StorageMountsConfig{
+			PrimaryMount:  vol1Mount,
+			RouterDataDir: filepath.Join(vol1Base, "Docker", "HomeLabOS"),
+		},
+		DriveRoots: []config.DriveRoot{
+			{
+				Key:            "vol1",
+				Label:          "Volume 1",
+				Path:           vol1Base,
+				MountPoint:     vol1Mount,
+				Filesystem:     "btrfs",
+				RequireMount:   true,
+				ProtectedPaths: []string{"Docker", ".@#local", "nested-prot/vault"},
+			},
+		},
+	}
+	site.Normalize()
+	roots := RootsFromSite(site)
+	if len(roots) != 1 || roots[0].EffectiveMountPoint() != vol1Mount {
+		t.Fatalf("unexpected fnOS roots: %+v", roots)
+	}
+
+	// 1. Subdir root (/vol1/1000) MUST succeed when /vol1 (NOT /vol1/1000) is in /proc/mounts.
+	mounts := map[string]bool{vol1Mount: true}
+	if _, _, _, _, status, msg := WritableDriveDir(roots, "vol1", "/Photos", mounts); status != 0 {
+		t.Fatalf("writable /Photos on mounted /vol1 failed: status=%d msg=%q", status, msg)
+	}
+	// 2. Unmounted /vol1 MUST fail closed with 503.
+	if _, _, _, _, status, _ := WritableDriveDir(roots, "vol1", "/Photos", map[string]bool{}); status != http.StatusServiceUnavailable {
+		t.Fatalf("unmounted /vol1 status = %d, want 503", status)
+	}
+	// 3. Nested mount strictly inside /vol1/1000 MUST still be rejected with 403.
+	nestedMounts := map[string]bool{vol1Mount: true, filepath.Join(vol1Base, "nested-mnt"): true}
+	if _, _, _, _, status, _ := WritableDriveDir(roots, "vol1", "/nested-mnt/sub", nestedMounts); status != http.StatusForbidden {
+		t.Fatalf("nested mount status = %d, want 403", status)
+	}
+	// 4. Protected paths (Docker, .@#local, @*, secrets, case-insensitive) MUST be hidden (404 on read) and forbidden (403 on write).
+	for _, blocked := range []string{
+		"/Docker",
+		"/docker",
+		"/Docker/Gateway/secrets/caddy.env",
+		"/.@#local",
+		"/.@#local/meta.txt",
+		"/@snapshot",
+		"/@snapshot/snap.txt",
+		"/Photos/secrets/token.txt",
+		"/nested-prot/vault",
+	} {
+		if !IsProtectedRelPath(roots[0], blocked) {
+			t.Errorf("IsProtectedRelPath(%q) = false, want true", blocked)
+		}
+		if _, _, _, _, status, _ := ResolveSafeDrivePath(roots, "vol1", blocked); status != http.StatusNotFound {
+			t.Errorf("ResolveSafeDrivePath(%q) = %d, want 404", blocked, status)
+		}
+		if _, _, _, _, status, _ := WritableDriveDir(roots, "vol1", blocked, mounts); status != http.StatusForbidden {
+			t.Errorf("WritableDriveDir(%q) = %d, want 403", blocked, status)
+		}
+	}
+	// 5. Deleting/renaming ancestor of a configured protected path MUST be blocked.
+	if !ProtectedEntry(roots[0], "/", "nested-prot") {
+		t.Fatal("ancestor of configured protected path must be protected from delete/rename")
+	}
+	// 6. Normal user file read succeeds.
+	if _, _, _, _, status, msg := ResolveSafeDrivePath(roots, "vol1", "/Photos/trip.jpg"); status != 0 {
+		t.Fatalf("normal file read failed: status=%d msg=%q", status, msg)
+	}
+}

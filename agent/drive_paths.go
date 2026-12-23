@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sync"
 
 	"homelab-agent/internal/config"
@@ -8,51 +9,57 @@ import (
 )
 
 type driveFileRoot struct {
-	requireMount bool
-	system       bool
-	dataDir      string
-	ID           string  `json:"id"`
-	Label        string  `json:"label"`
-	Subtitle     string  `json:"subtitle"`
-	MountPoint   string  `json:"mountPoint"`
-	Filesystem   string  `json:"filesystem"`
-	Exists       bool    `json:"exists"`
-	TotalGb      float64 `json:"totalGb"`
-	UsedGb       float64 `json:"usedGb"`
-	FreeGb       float64 `json:"freeGb"`
+	requireMount   bool
+	requiredMount  string
+	protectedPaths []string
+	system         bool
+	dataDir        string
+	ID             string  `json:"id"`
+	Label          string  `json:"label"`
+	Subtitle       string  `json:"subtitle"`
+	MountPoint     string  `json:"mountPoint"`
+	Filesystem     string  `json:"filesystem"`
+	Exists         bool    `json:"exists"`
+	TotalGb        float64 `json:"totalGb"`
+	UsedGb         float64 `json:"usedGb"`
+	FreeGb         float64 `json:"freeGb"`
 }
 
 func toDriveRoot(r driveFileRoot) drive.Root {
 	return drive.Root{
-		RequireMount: r.requireMount,
-		System:       r.system,
-		DataDir:      r.dataDir,
-		ID:           r.ID,
-		Label:        r.Label,
-		Subtitle:     r.Subtitle,
-		MountPoint:   r.MountPoint,
-		Filesystem:   r.Filesystem,
-		Exists:       r.Exists,
-		TotalGb:      r.TotalGb,
-		UsedGb:       r.UsedGb,
-		FreeGb:       r.FreeGb,
+		RequireMount:   r.requireMount,
+		RequiredMount:  r.requiredMount,
+		ProtectedPaths: slices.Clone(r.protectedPaths),
+		System:         r.system,
+		DataDir:        r.dataDir,
+		ID:             r.ID,
+		Label:          r.Label,
+		Subtitle:       r.Subtitle,
+		MountPoint:     r.MountPoint,
+		Filesystem:     r.Filesystem,
+		Exists:         r.Exists,
+		TotalGb:        r.TotalGb,
+		UsedGb:         r.UsedGb,
+		FreeGb:         r.FreeGb,
 	}
 }
 
 func fromDriveRoot(r drive.Root) driveFileRoot {
 	return driveFileRoot{
-		requireMount: r.RequireMount,
-		system:       r.System,
-		dataDir:      r.DataDir,
-		ID:           r.ID,
-		Label:        r.Label,
-		Subtitle:     r.Subtitle,
-		MountPoint:   r.MountPoint,
-		Filesystem:   r.Filesystem,
-		Exists:       r.Exists,
-		TotalGb:      r.TotalGb,
-		UsedGb:       r.UsedGb,
-		FreeGb:       r.FreeGb,
+		requireMount:   r.RequireMount,
+		requiredMount:  r.RequiredMount,
+		protectedPaths: slices.Clone(r.ProtectedPaths),
+		system:         r.System,
+		dataDir:        r.DataDir,
+		ID:             r.ID,
+		Label:          r.Label,
+		Subtitle:       r.Subtitle,
+		MountPoint:     r.MountPoint,
+		Filesystem:     r.Filesystem,
+		Exists:         r.Exists,
+		TotalGb:        r.TotalGb,
+		UsedGb:         r.UsedGb,
+		FreeGb:         r.FreeGb,
 	}
 }
 

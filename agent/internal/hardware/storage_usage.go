@@ -220,6 +220,10 @@ type UsageDeps struct {
 	Run            ToolExecFunc
 	Confirmed      func(r *http.Request, op, target string) bool
 	ResolvePath    func(rootID, rel string) (requireMount bool, base, target string, status int, msg string)
+	EffectiveMount func(rootID string) string
+	ValidRoot      func(rootID string) bool
+	IsProtected    func(rootID, base, fullPath string) bool
+	IsSpinningRoot func(rootID string) bool
 	ErrorCode      func(status int) string
 	MarkOwn        func(reason string, d time.Duration)
 	EndOwn         func(reason string, success bool)
@@ -296,7 +300,11 @@ func HandleUsage(w http.ResponseWriter, r *http.Request, deps UsageDeps) {
 		return
 	}
 	rel, ok := CleanUsagePath(body.Path)
-	if !ok || body.Root != "nvme" && body.Root != "sata" {
+	rootValid := body.Root == "nvme" || body.Root == "sata"
+	if deps.ValidRoot != nil {
+		rootValid = deps.ValidRoot(body.Root)
+	}
+	if !ok || !rootValid {
 		httpx.WriteAPIError(w, http.StatusBadRequest, httpx.CodeBadRequest, "无效路径")
 		return
 	}
@@ -309,8 +317,12 @@ func HandleUsage(w http.ResponseWriter, r *http.Request, deps UsageDeps) {
 		}
 		return
 	}
+	spinning := body.Root == "sata"
+	if deps.IsSpinningRoot != nil {
+		spinning = deps.IsSpinningRoot(body.Root)
+	}
 	timeout := 60 * time.Second
-	if body.Root == "sata" {
+	if spinning {
 		// Scanning spins the disk up. The administrator must confirm this exact path first.
 		if deps.Confirmed == nil || !deps.Confirmed(r, "storage.scan", key) {
 			httpx.WriteAPIError(w, http.StatusPreconditionRequired, httpx.CodePreconditionRequired, "扫描会唤醒机械盘，需要确认")
@@ -332,14 +344,20 @@ func HandleUsage(w http.ResponseWriter, r *http.Request, deps UsageDeps) {
 		httpx.WriteAPIError(w, status, code, msg)
 		return
 	}
-	if mounts := MountedPaths(); requireMount && len(mounts) > 0 && !mounts[base] {
+	reqMount := base
+	if deps.EffectiveMount != nil {
+		if mp := strings.TrimSpace(deps.EffectiveMount(body.Root)); mp != "" {
+			reqMount = mp
+		}
+	}
+	if mounts := MountedPaths(); requireMount && len(mounts) > 0 && (!mounts[reqMount] || !IsSubpath(reqMount, base)) {
 		httpx.WriteAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "磁盘未挂载")
 		return
 	}
 	if r.Context().Err() != nil {
 		return
 	}
-	if body.Root == "sata" {
+	if spinning {
 		if deps.MarkOwn != nil {
 			deps.MarkOwn("目录空间扫描", timeout+UsageOwnGrace)
 		}
@@ -352,7 +370,7 @@ func HandleUsage(w http.ResponseWriter, r *http.Request, deps UsageDeps) {
 	}
 	started := time.Now()
 	out, err := deps.Run(r.Context(), ToolCmd{Class: "scan", Name: "du", Args: DuArgs(target), Timeout: timeout, MaxOut: 2 << 20})
-	if body.Root == "sata" && deps.EndOwn != nil {
+	if spinning && deps.EndOwn != nil {
 		deps.EndOwn("目录空间扫描", err == nil && r.Context().Err() == nil)
 	}
 	if r.Context().Err() != nil {
@@ -363,6 +381,16 @@ func HandleUsage(w http.ResponseWriter, r *http.Request, deps UsageDeps) {
 	}
 	partial := err != nil
 	total, entries, seen := ParseDu(out, target)
+	if deps.IsProtected != nil && len(entries) > 0 {
+		filtered := make([]UsageEntry, 0, len(entries))
+		for _, e := range entries {
+			if deps.IsProtected(body.Root, base, filepath.Join(target, e.Name)) {
+				continue
+			}
+			filtered = append(filtered, e)
+		}
+		entries = filtered
+	}
 	if !seen {
 		errMsg := "扫描未返回结果"
 		if partial {

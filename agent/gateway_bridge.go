@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +20,8 @@ import (
 const defaultConntrackPath, wanJournalName, dnsStreamCapacity, dnsStreamLease, dnsStreamPerSecond, dnsStreamPageLimit, dnsGapCapacity, healthMinuteCap, healthHourCap, healthPingInterval, healthPingFresh, githubProbeTargetURL, pingOK, pingTimeout, pingUnavailable, pingUnparsed = gw.DefaultConntrackPath, gw.WANJournalName, gw.DNSStreamCapacity, gw.DNSStreamLease, gw.DNSStreamPerSecond, gw.DNSStreamPageLimit, gw.DNSGapCapacity, gw.HealthMinuteCap, gw.HealthHourCap, gw.HealthPingInterval, gw.HealthPingFresh, gw.GitHubProbeTargetURL, gw.PingOK, gw.PingTimeout, gw.PingUnavailable, gw.PingUnparsed
 
 var canonicalIPString, expandProtoSet, kernelEntry, kernelExposure, classifyPing, healthWindow, readRuntimeLeases, upnpMu, probeEvents, runWANWorker, runProxyWorker, newWANClient, selectFallbackWANServers = gw.CanonicalIPString, gw.ExpandProtoSet, gw.KernelEntry, gw.KernelExposure, gw.ClassifyPing, gw.HealthWindow, gw.ReadRuntimeLeases, &gw.UPnPMu, gw.ProbeEvents, gw.RunWANWorker, gw.RunProxyWorker, gw.NewWANClient, gw.SelectFallbackWANServers
-var wanSpeedSampler, measureWAN, readWANEvents, readNikkiCustomRulesWithVersion, renderNikkiRules, readNikkiMixedProxyURL, diagDomainRe, matchDiagConns, diagSourceIPs = gw.WANSpeedSampler, gw.MeasureWAN, gw.ReadWANEvents, gw.ReadNikkiCustomRulesWithVersion, gw.RenderNikkiRules, gw.ReadNikkiMixedProxyURL, gw.DiagDomainRe, gw.MatchDiagConns, gw.DiagSourceIPs
+var wanSpeedSampler, measureWAN, readWANEvents, readNikkiCustomRulesWithVersion, renderNikkiRules, diagDomainRe, matchDiagConns, diagSourceIPs = gw.WANSpeedSampler, gw.MeasureWAN, gw.ReadWANEvents, gw.ReadNikkiCustomRulesWithVersion, gw.RenderNikkiRules, gw.DiagDomainRe, gw.MatchDiagConns, gw.DiagSourceIPs
+var readNikkiMixedProxyURL = func() (*url.URL, error) { return gw.ReadNikkiMixedProxyURLForSite(activeSite()) }
 var runProxySpeed = gw.RunProxy
 var speedSampler = gw.ProxySpeedSampler
 

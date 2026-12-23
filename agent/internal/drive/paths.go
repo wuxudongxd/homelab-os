@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -12,18 +13,32 @@ import (
 
 // Root describes a configured storage volume exposed to the file browser.
 type Root struct {
-	RequireMount bool    `json:"-"`
-	System       bool    `json:"-"` // holds application data, see IsProtectedRelPath
-	DataDir      string  `json:"-"` // the agent's own data directory when it is on this root
-	ID           string  `json:"id"`
-	Label        string  `json:"label"`
-	Subtitle     string  `json:"subtitle"`
-	MountPoint   string  `json:"mountPoint"`
-	Filesystem   string  `json:"filesystem"`
-	Exists       bool    `json:"exists"`
-	TotalGb      float64 `json:"totalGb"`
-	UsedGb       float64 `json:"usedGb"`
-	FreeGb       float64 `json:"freeGb"`
+	RequireMount   bool     `json:"-"`
+	RequiredMount  string   `json:"-"` // backing /proc/mounts mountpoint (defaults to MountPoint when empty)
+	ProtectedPaths []string `json:"-"` // root-relative subpaths hidden & blocked from read/write/delete/rename
+	System         bool     `json:"-"` // holds application data, see IsProtectedRelPath
+	DataDir        string   `json:"-"` // the agent's own data directory when it is on this root
+	ID             string   `json:"id"`
+	Label          string   `json:"label"`
+	Subtitle       string   `json:"subtitle"`
+	MountPoint     string   `json:"mountPoint"`
+	Filesystem     string   `json:"filesystem"`
+	Exists         bool     `json:"exists"`
+	TotalGb        float64  `json:"totalGb"`
+	UsedGb         float64  `json:"usedGb"`
+	FreeGb         float64  `json:"freeGb"`
+}
+
+// EffectiveMountPoint returns the /proc/mounts mount point backing this root,
+// defaulting to MountPoint (the browsable root path) when RequiredMount is empty.
+func (r Root) EffectiveMountPoint() string {
+	if mp := strings.TrimSpace(r.RequiredMount); mp != "" {
+		return filepath.Clean(mp)
+	}
+	if mp := strings.TrimSpace(r.MountPoint); mp != "" {
+		return filepath.Clean(mp)
+	}
+	return ""
 }
 
 // DefaultRoots returns an empty slice when no site-configured storage roots exist.
@@ -45,15 +60,19 @@ func RootsFromSite(site *config.SiteConfig) []Root {
 		if dataDir != "" && !IsSubpath(filepath.Clean(r.Path), filepath.Clean(dataDir)) {
 			dataDir = ""
 		}
+		primaryMount := strings.TrimSpace(site.PrimaryStorageMount())
+		isPrimary := primaryMount != "" && filepath.Clean(r.Path) == filepath.Clean(primaryMount)
 		out = append(out, Root{
-			ID:           r.Key,
-			System:       dataDir != "" || filepath.Clean(r.Path) == filepath.Clean(site.PrimaryStorageMount()),
-			DataDir:      dataDir,
-			RequireMount: r.RequireMount,
-			Label:        r.Label,
-			Subtitle:     r.Subtitle,
-			MountPoint:   r.Path,
-			Filesystem:   r.Filesystem,
+			ID:             r.Key,
+			System:         dataDir != "" || isPrimary,
+			DataDir:        dataDir,
+			RequireMount:   r.RequireMount,
+			RequiredMount:  r.EffectiveMountPoint(),
+			ProtectedPaths: slices.Clone(r.ProtectedPaths),
+			Label:          r.Label,
+			Subtitle:       r.Subtitle,
+			MountPoint:     r.Path,
+			Filesystem:     r.Filesystem,
 		})
 	}
 	if len(out) == 0 {

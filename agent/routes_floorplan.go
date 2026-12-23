@@ -251,6 +251,10 @@ func (h floorplanRoutes) handleFloorplanSurveyCapture(w http.ResponseWriter, r *
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return
 	}
+	if isFNOSPlatform(a.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主路由未暴露单机实时 Wi-Fi 信号接口，不支持走点采样")
+		return
+	}
 	var req struct {
 		X         int    `json:"x"`
 		Y         int    `json:"y"`

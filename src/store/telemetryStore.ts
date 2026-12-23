@@ -7,11 +7,17 @@
  */
 
 import { useCallback, useRef, useSyncExternalStore } from "react";
-import type { NetworkSnapshot, SnapshotFreshness } from "../types/network";
+import type {
+  NetworkSnapshot,
+  PlatformCapabilities,
+  PlatformMode,
+  SnapshotFreshness,
+} from "../types/network";
 import {
   createLiveBaseSnapshot,
   fetchLiveTelemetry,
   mergeLiveTelemetry,
+  resolveCapabilities,
 } from "../engine/liveAdapter";
 import { pollVisible } from "../engine/visiblePolling";
 
@@ -265,10 +271,12 @@ export interface TelemetryControlSlice {
 }
 
 export interface ShellTelemetrySlice {
-  routerTempC: number;
-  powerWatts: number;
+  routerTempC: number | undefined;
+  powerWatts: number | undefined;
   unreadAlarms: number;
   freshness: SnapshotFreshness;
+  platformMode: PlatformMode | undefined;
+  capabilities: PlatformCapabilities;
 }
 
 export function shallowEqual<T>(a: T, b: T): boolean {
@@ -317,12 +325,12 @@ const selectTelemetryControl = (state: TelemetryState): TelemetryControlSlice =>
 const selectShellTelemetry = (state: TelemetryState): ShellTelemetrySlice => {
   const rawTemp = state.snap.router.tempC;
   const routerTempC =
-    typeof rawTemp === "number" && Number.isFinite(rawTemp) && rawTemp > 0 ? Math.round(rawTemp) : 0;
+    typeof rawTemp === "number" && Number.isFinite(rawTemp) && rawTemp > 0 ? Math.round(rawTemp) : undefined;
   const rawPower = state.snap.router.cpuPowerW;
   const powerWatts =
     typeof rawPower === "number" && Number.isFinite(rawPower) && rawPower > 0
       ? Math.round(rawPower * 10) / 10
-      : 0;
+      : undefined;
   let unreadAlarms = 0;
   for (const event of state.snap.systemEvents) {
     if (event.severity === "warning" || event.severity === "critical") {
@@ -334,8 +342,13 @@ const selectShellTelemetry = (state: TelemetryState): ShellTelemetrySlice => {
     powerWatts,
     unreadAlarms,
     freshness: state.snap.freshness,
+    platformMode: state.snap.platformMode,
+    capabilities: resolveCapabilities(state.snap),
   };
 };
+
+const selectCapabilities = (state: TelemetryState): PlatformCapabilities =>
+  resolveCapabilities(state.snap);
 
 export function useTelemetryControl(): TelemetryControlSlice {
   return useTelemetrySlice(selectTelemetryControl, shallowEqual);
@@ -343,4 +356,8 @@ export function useTelemetryControl(): TelemetryControlSlice {
 
 export function useShellTelemetry(): ShellTelemetrySlice {
   return useTelemetrySlice(selectShellTelemetry, shallowEqual);
+}
+
+export function useCapabilities(): PlatformCapabilities {
+  return useTelemetrySlice(selectCapabilities, shallowEqual);
 }

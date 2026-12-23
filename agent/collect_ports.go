@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"homelab-agent/internal/config"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,25 +11,43 @@ import (
 )
 
 type rawPortRead struct {
-	name     string
-	state    string
-	speed    int
-	speedOK  bool
-	duplex   string
-	rxB      uint64
-	rxOK     bool
-	txB      uint64
-	txOK     bool
-	crc      uint64
-	crcOK    bool
-	sampleAt time.Time
+	name        string
+	label       string
+	role        string
+	connectedTo string
+	state       string
+	speed       int
+	speedOK     bool
+	duplex      string
+	rxB         uint64
+	rxOK        bool
+	txB         uint64
+	txOK        bool
+	crc         uint64
+	crcOK       bool
+	sampleAt    time.Time
 }
 
-func readSysfsPorts() ([]rawPortRead, map[string]bool) {
-	reads := make([]rawPortRead, 0, 6)
-	present := make(map[string]bool, 6)
+func configuredSysfsPortSpecs(site *config.SiteConfig) []config.PhysicalPortConfig {
+	if site != nil && len(site.PhysicalPorts) > 0 {
+		return site.PhysicalPorts
+	}
+	out := make([]config.PhysicalPortConfig, 6)
 	for i := 0; i < 6; i++ {
-		name := fmt.Sprintf("eth%d", i)
+		out[i] = config.PhysicalPortConfig{ID: fmt.Sprintf("eth%d", i)}
+	}
+	return out
+}
+
+func readSysfsPorts(site *config.SiteConfig) ([]rawPortRead, map[string]bool) {
+	specs := configuredSysfsPortSpecs(site)
+	reads := make([]rawPortRead, 0, len(specs))
+	present := make(map[string]bool, len(specs))
+	for _, spec := range specs {
+		name := strings.TrimSpace(spec.ID)
+		if name == "" {
+			continue
+		}
 		base := filepath.Join("/sys/class/net", name)
 		if _, err := os.Stat(base); err != nil {
 			continue
@@ -47,26 +66,31 @@ func readSysfsPorts() ([]rawPortRead, map[string]bool) {
 		txB, txErr := strconv.ParseUint(readTrim(filepath.Join(base, "statistics/tx_bytes")), 10, 64)
 		crc, crcErr := strconv.ParseUint(readTrim(filepath.Join(base, "statistics/rx_crc_errors")), 10, 64)
 		reads = append(reads, rawPortRead{
-			name:     name,
-			state:    state,
-			speed:    speed,
-			speedOK:  speedOK,
-			duplex:   duplex,
-			rxB:      rxB,
-			rxOK:     rxErr == nil,
-			txB:      txB,
-			txOK:     txErr == nil,
-			crc:      crc,
-			crcOK:    crcErr == nil,
-			sampleAt: time.Now(),
+			name:        name,
+			label:       spec.Label,
+			role:        spec.Role,
+			connectedTo: spec.ConnectedTo,
+			state:       state,
+			speed:       speed,
+			speedOK:     speedOK,
+			duplex:      duplex,
+			rxB:         rxB,
+			rxOK:        rxErr == nil,
+			txB:         txB,
+			txOK:        txErr == nil,
+			crc:         crc,
+			crcOK:       crcErr == nil,
+			sampleAt:    time.Now(),
 		})
 	}
 	return reads, present
 }
 
 func (a *Agent) samplePortsNow() {
+	site := a.siteConfig()
+	isFNOS := site != nil && site.IsFNOS()
 	// Read all /sys/class/net files completely OUTSIDE domain locks so slow NIC/sysfs calls never block telemetry.
-	reads, present := readSysfsPorts()
+	reads, present := readSysfsPorts(site)
 
 	now := time.Now()
 	ports := make([]PortTelemetry, 0, len(reads))
@@ -87,7 +111,7 @@ func (a *Agent) samplePortsNow() {
 		if linkUp {
 			if prev, ok := a.rates.prevPortSamples[rd.name]; ok {
 				dt := rd.sampleAt.Sub(prev.ts).Seconds()
-				if rd.name == "eth0" && dt > 0.2 && prev.rxValid && prev.txValid && rd.rxOK && rd.txOK {
+				if !isFNOS && rd.name == "eth0" && dt > 0.2 && prev.rxValid && prev.txValid && rd.rxOK && rd.txOK {
 					a.rates.wanRates = appendRate(a.rates.wanRates, rd.sampleAt, dt, rd.txB, rd.rxB, prev.txB, prev.rxB)
 				}
 				if dt > 0 && prev.rxValid && rd.rxOK && rd.rxB >= prev.rxB {
@@ -106,6 +130,9 @@ func (a *Agent) samplePortsNow() {
 				}
 			}
 			if rd.rxOK || rd.txOK {
+				if a.rates.prevPortSamples == nil {
+					a.rates.prevPortSamples = make(map[string]prevPortState)
+				}
 				a.rates.prevPortSamples[rd.name] = prevPortState{
 					ts:      rd.sampleAt,
 					rxB:     rd.rxB,
@@ -144,14 +171,17 @@ func (a *Agent) samplePortsNow() {
 			rxPtr, txPtr = &rx, &tx
 		}
 		ports = append(ports, PortTelemetry{
-			ID:         rd.name,
-			Status:     status,
-			SpeedMbps:  speedPtr,
-			Duplex:     rd.duplex,
-			RxMbps:     rxPtr,
-			TxMbps:     txPtr,
-			CRCErrors:  rd.crc,
-			RatesValid: ratesValid,
+			ID:          rd.name,
+			Label:       rd.label,
+			Role:        rd.role,
+			ConnectedTo: rd.connectedTo,
+			Status:      status,
+			SpeedMbps:   speedPtr,
+			Duplex:      rd.duplex,
+			RxMbps:      rxPtr,
+			TxMbps:      txPtr,
+			CRCErrors:   rd.crc,
+			RatesValid:  ratesValid,
 		})
 		histSamples = append(histSamples, portSampleInput{
 			ID:         rd.name,

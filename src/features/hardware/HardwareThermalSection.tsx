@@ -4,6 +4,8 @@ import { useDeferPageUpdate } from "../../engine/pageUpdate.ts";
 import { controlFan } from "../../engine/liveAdapter";
 import type { FanCommand, FanTelemetry, NetworkSnapshot, StorageDrive } from "../../types/network";
 import { CpuFreqRow } from "../../components/control/CpuFreqRow";
+import { findEQ13Drives } from "../../components/eq13/EQ13Chassis";
+import { EQ13ThermalZones } from "../../components/eq13/EQ13ThermalZones";
 import { CapsuleSeg, OutlineSeg } from "../../components/v5/UniFiPrimitives";
 
 export function PwmFanCurveSvg({ fan, cpuTemp, compact = false }: { fan?: FanTelemetry; cpuTemp?: number; compact?: boolean }) {
@@ -234,6 +236,85 @@ export function HardwareThermalSection({
       setFanBusy(false);
     }
   };
+
+  const hasFanControl = snap.capabilities ? snap.capabilities.fanControl : true;
+  const { nvme0, nvme1 } = findEQ13Drives(snap.storage);
+  const nvmePrimary = nvme0 ?? nvmeDrive;
+
+  if (!hasFanControl) {
+    const cpuTemp = snap.router.tempC;
+    const raplW = snap.router.cpuPowerW ?? snap.router.powerWatts;
+    const nvmeTone = (tempC?: number) =>
+      !tempC
+        ? "text-[var(--u5-ink-3)]"
+        : tempC >= 68
+          ? "text-[var(--u5-bad)]"
+          : tempC >= 55
+            ? "text-[var(--u5-warn)]"
+            : "text-[var(--u5-ok)]";
+
+    return (
+      <section className="u5-m-card flex flex-col gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="u5-sec-title">{tr("温度 / 功耗")}</span>
+          {!compact && (
+            <div className="[&>div]:!space-y-0 [&>div]:!border-t-0 [&>div]:!pt-0 [&_.u5-capsule-seg>button]:!px-2.5">
+              <CpuFreqRow />
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-4 divide-x divide-[var(--u5-border)] py-1 text-center">
+          <div className="px-1">
+            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("CPU 封装")}</div>
+            <div
+              className={`u5-mono mt-0.5 whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold sm:text-[length:var(--u5-fs-lg)] ${
+                typeof cpuTemp !== "number"
+                  ? "text-[var(--u5-ink-3)]"
+                  : cpuTemp >= 82
+                    ? "text-[var(--u5-bad)]"
+                    : cpuTemp >= 70
+                      ? "text-[var(--u5-warn)]"
+                      : "text-[var(--u5-ok)]"
+              }`}
+            >
+              {typeof cpuTemp === "number" ? `${Math.round(cpuTemp)}°C` : "—"}
+            </div>
+          </div>
+          <div className="px-1">
+            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("功耗")}</div>
+            <div className="u5-mono mt-0.5 whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)] sm:text-[length:var(--u5-fs-lg)]">
+              {typeof raplW === "number" ? `${raplW.toFixed(1)}W` : "—"}
+            </div>
+          </div>
+          <div className="px-1">
+            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">NVMe 1</div>
+            <div className={`u5-mono mt-0.5 whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold sm:text-[length:var(--u5-fs-lg)] ${nvmeTone(nvmePrimary?.tempC)}`}>
+              {nvmePrimary?.tempC ? `${Math.round(nvmePrimary.tempC)}°C` : "—"}
+            </div>
+          </div>
+          <div className="px-1">
+            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">NVMe 2</div>
+            <div className={`u5-mono mt-0.5 whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold sm:text-[length:var(--u5-fs-lg)] ${nvmeTone(nvme1?.tempC)}`}>
+              {nvme1?.tempC ? `${Math.round(nvme1.tempC)}°C` : "—"}
+            </div>
+          </div>
+        </div>
+
+        <EQ13ThermalZones sensors={snap.router.thermalSensors ?? []} />
+
+        <div className="border-t border-[var(--u5-hairline)] pt-2 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+          Beelink MSC 2.0 EC ({tr("暂无转速")})
+        </div>
+
+        {compact && (
+          <div className="pt-1">
+            <CpuFreqRow />
+          </div>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="u5-m-card flex flex-col gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"homelab-agent/internal/config"
+	"homelab-agent/internal/miwifi"
 	"homelab-agent/internal/sysx"
 	"os"
 	"path/filepath"
@@ -211,6 +212,30 @@ func mergeIWAssocList(site *config.SiteConfig, res map[string]apClientInfo, asso
 
 func fetchXiaomiAPTrafficd(parent context.Context) (map[string]apClientInfo, bool) {
 	site := activeSite()
+	if site != nil && site.IsFNOS() {
+		snap, ok := miwifiRuntime.Snapshot()
+		if !ok || snap.Health.AuthState != miwifi.AuthOK {
+			return make(map[string]apClientInfo), false
+		}
+		clients := miwifi.BuildClientTelemetries(snap, site, nil)
+		res := make(map[string]apClientInfo, len(clients))
+		for _, cl := range clients {
+			res[cl.MAC] = apClientInfo{
+				Ifname:     cl.Interface,
+				UplinkNode: cl.UplinkNode,
+				Band:       cl.Band,
+				SSID:       cl.SSID,
+				Hostname:   cl.Hostname,
+				Online:     cl.Online,
+				UptimeSec:  cl.UptimeSec,
+				RxMbps:     cl.RxMbps,
+				TxMbps:     cl.TxMbps,
+				TotalRxGB:  cl.TotalRxGB,
+				TotalTxGB:  cl.TotalTxGB,
+			}
+		}
+		return res, true
+	}
 	if site.PrimaryAPSSHTarget() == "" {
 		return make(map[string]apClientInfo), false
 	}
@@ -267,6 +292,9 @@ var (
 // fetchXiaomiAPSingleIfaceSample queries ONLY one whitelisted primary AP radio interface
 // over the existing ControlMaster SSH session for fast Walk-Test sampling.
 func fetchXiaomiAPSingleIfaceSample(parent context.Context, ifname, targetMAC string) (apStationSample, bool) {
+	if site := activeSite(); site != nil && site.IsFNOS() {
+		return apStationSample{}, false
+	}
 	switch ifname {
 	case "wl0", "wl1", "wl16", "wl17":
 	default:
@@ -477,6 +505,17 @@ func finalizeRadioTelemetry(order []string, byIf map[string]*RadioTelemetry, sca
 }
 
 func fetchXiaomiAPRadios(parent context.Context) ([]RadioTelemetry, bool) {
+	if site := activeSite(); site != nil && site.IsFNOS() {
+		snap, ok := miwifiRuntime.Snapshot()
+		if !ok || snap.Health.AuthState != miwifi.AuthOK {
+			return nil, false
+		}
+		radios := miwifi.BuildRadioTelemetries(snap)
+		if len(radios) == 0 {
+			return nil, false
+		}
+		return radios, true
+	}
 	if activeSite().PrimaryAPSSHTarget() == "" {
 		return nil, false
 	}
@@ -509,6 +548,30 @@ iw dev wl0 scan dump 2>/dev/null | awk '/^BSS / {b=$2; f=0; s=-100} /freq:/ {f=$
 	return result, true
 }
 
+func syncMiWiFiRadiosCache(a *Agent, snap miwifi.Snapshot) {
+	if a == nil || len(snap.Radios) == 0 {
+		return
+	}
+	now := time.Now()
+	a.wireless.mu.Lock()
+	if len(a.wireless.cachedRadios) > 0 && time.Since(a.wireless.radiosSampled) < 30*time.Second {
+		a.wireless.mu.Unlock()
+		return
+	}
+	a.wireless.mu.Unlock()
+
+	radios := miwifi.BuildRadioTelemetries(snap)
+	if len(radios) == 0 {
+		return
+	}
+	a.wireless.mu.Lock()
+	a.wireless.cachedRadios = radios
+	a.wireless.radiosChecked = now
+	a.wireless.radiosSampled = now
+	a.wireless.radiosUpdatedAt = now.In(cstZone).Format("15:04:05")
+	a.wireless.mu.Unlock()
+}
+
 func (a *Agent) refreshRadios(force bool) ([]RadioTelemetry, string) {
 	a.wireless.radiosMu.Lock()
 	defer a.wireless.radiosMu.Unlock()
@@ -522,23 +585,26 @@ func (a *Agent) refreshRadios(force bool) ([]RadioTelemetry, string) {
 	a.wireless.mu.Unlock()
 
 	radios, ok := fetchXiaomiAPRadios(a.life.ctx)
+	now := time.Now()
 	a.wireless.mu.Lock()
-	a.wireless.radiosChecked = time.Now()
 	var apSnap map[string]apClientInfo
 	if ok {
 		a.wireless.cachedRadios = radios
-		a.wireless.radiosSampled = a.wireless.radiosChecked
-		a.wireless.radiosUpdatedAt = a.wireless.radiosSampled.In(cstZone).Format("15:04:05")
+		a.wireless.radiosChecked = now
+		a.wireless.radiosSampled = now
+		a.wireless.radiosUpdatedAt = now.In(cstZone).Format("15:04:05")
 		apSnap = make(map[string]apClientInfo, len(a.wireless.apClients))
 		for k, v := range a.wireless.apClients {
 			apSnap[k] = v
 		}
+	} else if site := activeSite(); site == nil || !site.IsFNOS() {
+		a.wireless.radiosChecked = now
 	}
 	res := append([]RadioTelemetry(nil), a.wireless.cachedRadios...)
 	updated := a.wireless.radiosUpdatedAt
 	a.wireless.mu.Unlock()
 	if ok && a.sub.radioHistory != nil {
-		a.sub.radioHistory.Record(time.Now(), radios, apSnap)
+		a.sub.radioHistory.Record(now, radios, apSnap)
 	}
 	return res, updated
 }

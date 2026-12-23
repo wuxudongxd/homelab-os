@@ -179,6 +179,7 @@ type ControlDeps struct {
 	Uptime          func() time.Duration
 	TopologyFn      func() Topology
 	Runner          *Runner
+	Backend         DeviceControlBackend
 	Site            func() *config.SiteConfig
 	StartWorker     func(func())
 	BaseContext     func() context.Context
@@ -205,6 +206,7 @@ type ControlPlane struct {
 	uptime    func() time.Duration
 	topology  func() Topology
 	Runner    *Runner
+	Backend   DeviceControlBackend
 	St        Persist // last state confirmed against the kernel
 	kernel    KernelState
 	loadErr   string
@@ -268,7 +270,11 @@ func SystemRunner() *Runner {
 func NewControlPlane(deps ControlDeps) *ControlPlane {
 	statePath := deps.StatePath
 	if statePath == "" {
-		statePath = CtlStatePath
+		if deps.Backend != nil && deps.DeviceBookPath != "" {
+			statePath = filepath.Join(filepath.Dir(deps.DeviceBookPath), "ctl.json")
+		} else {
+			statePath = CtlStatePath
+		}
 	}
 	armedPath := deps.ArmedPath
 	if armedPath == "" {
@@ -290,6 +296,7 @@ func NewControlPlane(deps ControlDeps) *ControlPlane {
 		uptime:    uptime,
 		topology:  topoFn,
 		Runner:    deps.Runner,
+		Backend:   deps.Backend,
 		tickets:   map[string]ticketRecord{},
 		Devices:   NewDeviceBookAt(deps.DeviceBookPath),
 	}
@@ -302,6 +309,31 @@ func NewControlPlane(deps ControlDeps) *ControlPlane {
 		c.kernel = KernelUnknown
 		c.Load()
 		c.Mu.Lock()
+		c.publishLocked()
+		c.Mu.Unlock()
+		rescueCtl.Store(c)
+		if deps.StartWorker != nil {
+			deps.StartWorker(c.Restore)
+		}
+	} else if deps.Backend != nil {
+		if c.boot == "" {
+			b, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+			c.boot = strings.TrimSpace(string(b))
+			if c.boot == "" {
+				c.boot = "backend"
+			}
+		}
+		if c.Runner == nil {
+			c.Runner = BackendRunner(deps.Site)
+		}
+		c.Load()
+		c.Mu.Lock()
+		if deps.StartWorker != nil {
+			c.kernel = KernelUnknown
+		} else {
+			c.kernel = KernelSynced
+			c.scheduleLocked()
+		}
 		c.publishLocked()
 		c.Mu.Unlock()
 		rescueCtl.Store(c)
@@ -435,6 +467,10 @@ func (c *ControlPlane) Load() {
 
 // Restore loads the kept state into the kernel once at startup.
 func (c *ControlPlane) Restore() {
+	if c.Backend != nil {
+		c.restoreBackend()
+		return
+	}
 	ctx := context.Background()
 	if c.gate.Acquire(ctx) != nil {
 		return
@@ -466,6 +502,9 @@ func (c *ControlPlane) Restore() {
 
 // Armed reports whether policy writes are enabled on this gateway.
 func (c *ControlPlane) Armed() bool {
+	if c.Backend != nil {
+		return c.Backend.Available()
+	}
 	_, err := os.Stat(c.armedPath)
 	return c.Runner != nil && err == nil
 }

@@ -1,7 +1,7 @@
 import { tr } from "../../i18n/index.ts";
 import { useEffect, useMemo, useState } from "react";
 import { useDeferPageUpdate } from "../../engine/pageUpdate.ts";
-import { dockerProtection, useGuardedAction } from "../../components/tools/toolsApi";
+import { resolveDockerProtection, useGuardedAction } from "../../components/tools/toolsApi";
 import type { DockerContainer, NetworkSnapshot } from "../../types/network";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
@@ -33,7 +33,8 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
   const pendingRestart = (id: string) => guard.armed === id + ":restart";
   const busy = busyKey !== null || guard.running !== null;
   useDeferPageUpdate(busy || !!armedStopId);
-  const locked = (c: DockerContainer) => dockerProtection(c.name) === "locked";
+  const locked = (c: DockerContainer) => resolveDockerProtection(c) === "locked";
+  const guarded = (c: DockerContainer) => resolveDockerProtection(c) === "guarded";
   const canStart = (c: DockerContainer) => c.status === "stopped";
 
   useEffect(() => {
@@ -70,7 +71,7 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
   );
 
   const runAction = async (c: DockerContainer, act: "start" | "stop" | "restart") => {
-    const protection = dockerProtection(c.name);
+    const protection = resolveDockerProtection(c);
     if (busy || (protection === "locked" && (act !== "start" || !canStart(c)))) return;
     const key = `${c.id}:${act}`;
     const fail = () => setActionError(tr("{0} 操作未完成，请重试", c.name));
@@ -191,6 +192,7 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
         busy={busy}
         busyKey={busyKey}
         locked={locked}
+        guarded={guarded}
         canStart={canStart}
         pendingStop={pendingStop}
         pendingRestart={pendingRestart}
@@ -204,6 +206,7 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
         busy={busy}
         actionError={actionError}
         locked={locked}
+        guarded={guarded}
         canStart={canStart}
         pendingStop={pendingStop}
         pendingRestart={pendingRestart}

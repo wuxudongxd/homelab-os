@@ -74,6 +74,10 @@ function buildDesktopSubtitle(c: ClientDevice, displayName: string): string {
   const modelNorm = norm(modelRaw);
 
   const parts: string[] = [];
+  const roomRaw = (c.haRoom ?? "").trim();
+  if (roomRaw && !dNorm.includes(norm(roomRaw))) {
+    parts.push(roomRaw);
+  }
   const hostValid =
     hostRaw.length > 0 &&
     hostNorm !== ipNorm &&
@@ -146,6 +150,11 @@ function ClientTableRow({
                   {tr("已暂停")}
                 </span>
               )}
+              {c.familyProtected && (
+                <span className="u5-badge bg-[var(--u5-warn-soft)] text-[var(--u5-warn)]">
+                  {tr("家人保护")}
+                </span>
+              )}
             </div>
             {subtitle && (
               <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
@@ -186,7 +195,7 @@ function ClientTableRow({
             {c.signalDbm} dBm
           </span>
         ) : (
-          <span className="text-[var(--u5-ink-3)]">-</span>
+          <span className="text-[var(--u5-ink-3)]">—</span>
         )}
       </td>
       <td>
@@ -212,7 +221,7 @@ function ClientTableRow({
             </div>
           </div>
         ) : (
-          <span className="text-[var(--u5-ink-3)]">-</span>
+          <span className="text-[var(--u5-ink-3)]">—</span>
         )}
       </td>
       <td>

@@ -1,6 +1,6 @@
 import { tr } from "../../i18n/index.ts";
-import type { ClientDevice, DeviceKind, NetworkSnapshot } from "../../types/network";
-import { formatClientRate } from "../../engine/formatters";
+import type { ClientDevice, DeviceKind, NetworkSnapshot } from "../../types/network.ts";
+import { formatClientRate } from "../../engine/formatters.ts";
 
 export type TopologyGroupBy = "type" | "link";
 export type DeviceCategoryKey = "cat-personal" | "cat-media" | "cat-iot";
@@ -41,12 +41,13 @@ export interface TopoNode {
   badge?: string;
   badgeColor?: string;
   badgeIcon?: "personal" | "media" | "iot" | "wired" | "wifi";
-  kind: "isp" | "gateway" | "ap" | "mesh" | "ssid" | DeviceKind;
+  kind: "isp" | "modem-ont" | "gateway" | "router-be3600" | "homelab-eq13" | "ap" | "mesh" | "ssid" | DeviceKind;
   carrierId?: string;
   rxMbps?: number;
   txMbps?: number;
   online: boolean;
   clientId?: string;
+  actionKind?: "hardware";
   collapsibleKey?: string;
   collapsedCount?: number;
 }

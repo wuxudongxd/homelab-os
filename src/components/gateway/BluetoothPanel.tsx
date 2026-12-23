@@ -5,6 +5,7 @@ import { httpGet, httpRaw } from "../../lib/http";
 import { LiveRefresh, pollVisible } from "../../engine/visiblePolling";
 import { Button } from "../ui/Primitives";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
+import { useCapabilities } from "../../store/telemetryStore";
 import { CapsuleSeg, OutlineSeg } from "../v5/UniFiPrimitives";
 import { IconSearch as Search } from "../v5/KubaiIcons";
 import {
@@ -60,6 +61,8 @@ function BluetoothAliasEditor({ device, saved }: { device: BluetoothDevice; save
 
 export function BluetoothPanel() {
   const compact = useCompactLayout();
+  const caps = useCapabilities();
+  const hasBtRssi = caps.bluetoothRssi;
   const liveRefresh = useContext(LiveRefresh);
   const [feed, setFeed] = useState<{ snapshot?: BluetoothSnapshot; error: string }>({ error: "" });
   const [filter, setFilter] = useState<BtFilter>("all");
@@ -106,13 +109,19 @@ export function BluetoothPanel() {
 
   const counts = useMemo(() => computeBluetoothCounts(allDevices), [allDevices]);
 
+  const effectiveFilter: BtFilter = !hasBtRssi && filter === "weak" ? "all" : filter;
+  const effectiveSort: BtSort = !hasBtRssi && sortBy === "signal" ? "active" : sortBy;
+
   const filtered = useMemo(
-    () => filterBluetoothDevices(allDevices, filter, gatewayFilter, search, sortBy, gatewayName),
-    [allDevices, filter, gatewayFilter, search, sortBy, gatewayName],
+    () => filterBluetoothDevices(allDevices, effectiveFilter, gatewayFilter, search, effectiveSort, gatewayName),
+    [allDevices, effectiveFilter, gatewayFilter, search, effectiveSort, gatewayName],
   );
 
   const cycleSort = () => {
-    setSortBy((prev) => (prev === "active" ? "signal" : prev === "signal" ? "name" : "active"));
+    setSortBy((prev) => {
+      if (!hasBtRssi) return prev === "active" ? "name" : "active";
+      return prev === "active" ? "signal" : prev === "signal" ? "name" : "active";
+    });
   };
 
   return (
@@ -122,13 +131,13 @@ export function BluetoothPanel() {
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="sr-only">{tr("蓝牙中枢")}</h2>
             <CapsuleSeg<BtFilter>
-              value={filter}
+              value={effectiveFilter}
               onChange={setFilter}
               options={[
                 { id: "all", label: tr("全部 {0}", counts.total) },
                 { id: "mesh", label: `Mesh ${counts.mesh}` },
                 { id: "ble", label: `BLE ${counts.ble}` },
-                ...(counts.weak > 0 ? [{ id: "weak" as const, label: tr("弱信号 {0}", counts.weak) }] : []),
+                ...(hasBtRssi && counts.weak > 0 ? [{ id: "weak" as const, label: tr("弱信号 {0}", counts.weak) }] : []),
               ]}
             />
 
@@ -173,7 +182,7 @@ export function BluetoothPanel() {
               onClick={cycleSort}
               className="ml-1 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline"
             >
-              {sortBy === "active" ? tr("按最近活跃 ▾") : sortBy === "signal" ? tr("按信号强弱 ▾") : tr("按名称排序 ▾")}
+              {effectiveSort === "active" ? tr("按最近活跃 ▾") : effectiveSort === "signal" ? tr("按信号强弱 ▾") : tr("按名称排序 ▾")}
             </button>
           </div>
         </div>
@@ -197,13 +206,13 @@ export function BluetoothPanel() {
           </div>
           <OutlineSeg<BtFilter>
             ariaLabel={tr("蓝牙设备筛选")}
-            value={filter}
+            value={effectiveFilter}
             onChange={setFilter}
             options={[
               { id: "all", label: tr("全部 ({0})", counts.total) },
               { id: "mesh", label: `Mesh (${counts.mesh})` },
               { id: "ble", label: `BLE (${counts.ble})` },
-              { id: "weak", label: tr("弱信号 ({0})", counts.weak) },
+              ...(hasBtRssi ? [{ id: "weak" as const, label: tr("弱信号 ({0})", counts.weak) }] : []),
             ]}
           />
         </div>
@@ -236,6 +245,7 @@ export function BluetoothPanel() {
           devices={filtered}
           openId={openId}
           gatewayName={gatewayName}
+          showRssi={hasBtRssi}
           onToggleId={(did) => setOpenId(openId === did ? undefined : did)}
           renderAlias={(d) => <BluetoothAliasEditor device={d} saved={() => void refresh()} />}
         />
@@ -249,6 +259,7 @@ export function BluetoothPanel() {
               device={d}
               open={openId === d.did}
               gatewayLabel={gatewayName(d.gateway)}
+              showRssi={hasBtRssi}
               onToggle={() => setOpenId(openId === d.did ? undefined : d.did)}
               aliasSlot={<BluetoothAliasEditor device={d} saved={() => void refresh()} />}
             />

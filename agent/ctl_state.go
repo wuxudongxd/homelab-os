@@ -69,7 +69,7 @@ func applyZoneFirewallNFT(x context.Context, r []ZoneFirewallRule, iot []string)
 	return policy.ApplyZoneFirewallNFT(x, activeSite(), installedRouter, policy.ConvertSlice(r, func(z ZoneFirewallRule) policy.ZoneFirewallRule { return policy.ZoneFirewallRule(z) }), iot)
 }
 func newControlPlane(a *Agent) *controlPlane {
-	in := policy.NewControlPlane(policy.ControlDeps{
+	deps := policy.ControlDeps{
 		InstalledRouter: installedRouter, DeviceBookPath: dataFile(a.life.cfg.DataDir, "control-devices.json"),
 		Site: activeSite, StartWorker: a.startWorker, BaseContext: a.agentBaseContext, RecordAudit: a.recordAudit, Notify: a.sub.notify.publish,
 		Clients: policy.ClientMapRefs{Mu: &a.clients.mu, Aliases: &a.clients.aliases, IPToName: &a.clients.ipToName, IPToMAC: &a.clients.ipToMac, MACToIPv4: &a.clients.macToIPv4},
@@ -91,7 +91,21 @@ func newControlPlane(a *Agent) *controlPlane {
 			}
 			return policy.Policy6State{}
 		},
-	})
+	}
+	if !installedRouter && activeSite().IsFNOS() {
+		if be := activeMiWiFiControlBackend(); be != nil {
+			deps.Backend = be
+			deps.StatePath = dataFile(a.life.cfg.DataDir, "ctl.json")
+			deps.Runner = policy.BackendRunner(activeSite)
+			deps.TopologyFn = func() policy.Topology {
+				t := policy.DefaultTopology(activeSite)
+				t.LAN = activeSite().LANInterfaceName()
+				t.Immune = append(t.Immune, miwifiRuntime.RouterMACs()...)
+				return t
+			}
+		}
+	}
+	in := policy.NewControlPlane(deps)
 	c := &controlPlane{in, &in.Mu, &in.St, nil, wrapBook(in.Devices)}
 	if in.Runner != nil {
 		c.run = &ctlRunner{in.Runner.Wake}

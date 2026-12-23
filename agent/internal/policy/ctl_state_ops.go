@@ -15,6 +15,9 @@ import (
 // Ordinary changes serialize their journal writes. Rescue can take the kernel
 // slot during any disk write. A superseded writer must never reapply its snapshot.
 func (c *ControlPlane) transact(ctx context.Context, op *Operator, mutate func(st *Persist, now int64) error) error {
+	if c.Backend != nil {
+		return c.transactBackend(ctx, op, "", mutate)
+	}
 	if c.Runner == nil {
 		return ErrUnavailable
 	}
@@ -124,6 +127,13 @@ func (c *ControlPlane) scheduleLocked() {
 			next = e.Deadline
 		}
 	}
+	if c.Backend != nil {
+		for _, e := range c.St.Emergency {
+			if e.Deadline != 0 && (next == 0 || e.Deadline < next) {
+				next = e.Deadline
+			}
+		}
+	}
 	if next == 0 {
 		return
 	}
@@ -134,6 +144,27 @@ func (c *ControlPlane) scheduleLocked() {
 // Expire prunes expired timed restrictions and cleans up now-empty kernel chains.
 func (c *ControlPlane) Expire() {
 	defer sysx.RecoverTask("control expiry")
+	if c.Backend != nil {
+		c.Mu.Lock()
+		now := int64(c.uptime())
+		_, changed := Prune(c.St, now)
+		if !changed {
+			c.scheduleLocked()
+		}
+		c.Mu.Unlock()
+		if !changed {
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.baseContext(), 10*time.Second)
+		defer cancel()
+		if c.transactBackend(ctx, nil, "", func(next *Persist, now int64) error {
+			*next, _ = Prune(*next, now)
+			return nil
+		}) == nil {
+			c.recordAudit("operation", "info", "限时设备限制到期自动解除", nil)
+		}
+		return
+	}
 	c.Mu.Lock()
 	now := int64(c.uptime())
 	st, changed := Prune(c.St, now)
@@ -202,7 +233,7 @@ func (c *ControlPlane) Restrict(ctx context.Context, op Operator, mac, mode stri
 	if op.Unverified {
 		return ErrOperator
 	}
-	if c.Topology().IsImmune(mac) || (op.MAC != "" && op.MAC == mac) {
+	if c.Topology().IsImmune(mac) || c.isBackendImmune(mac) || (op.MAC != "" && op.MAC == mac) {
 		return ErrImmune
 	}
 	err := c.transact(ctx, &op, func(st *Persist, now int64) error {
@@ -228,6 +259,9 @@ func (c *ControlPlane) Release(ctx context.Context, op Operator, mac string) err
 	mac = UpperMAC(mac)
 	if mac == "" {
 		return errors.New("无效参数")
+	}
+	if c.Backend != nil {
+		return c.transactBackend(ctx, &op, mac, func(st *Persist, _ int64) error { dropMAC(st, mac); return nil })
 	}
 	return c.transact(ctx, &op, func(st *Persist, _ int64) error { dropMAC(st, mac); return nil })
 }
@@ -278,6 +312,9 @@ func (c *ControlPlane) EmergencyFor(ctx context.Context, op Operator, mac string
 // the result confirmed before anything is written, so a dead disk cannot keep
 // a device limited.
 func (c *ControlPlane) Clear(ctx context.Context) (saved bool, err error) {
+	if c.Backend != nil {
+		return c.clearBackend(ctx)
+	}
 	if c.deps.Policy6 != nil && c.Runner != nil {
 		if clearFn := c.deps.Policy6().Clear; clearFn != nil {
 			defer func() {

@@ -9,8 +9,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"homelab-agent/internal/miwifi"
 	"homelab-agent/internal/sysx"
 	"homelab-agent/internal/traffic"
 )
@@ -43,6 +45,125 @@ type LedgerDeps struct {
 	ReadLeases func(path string) ([]byte, error)
 	Audit      *traffic.ClientAuditStore
 	Clients    ClientMaps
+}
+
+var (
+	miwifiSourceMu     sync.RWMutex
+	miwifiSnapshotFn   func() (miwifi.Snapshot, bool)
+	miwifiLANInterface string
+)
+
+// SetMiWiFiSource registers an optional companion-router snapshot provider for fnOS/Linux hosts.
+// Passing nil restores native OpenWrt collection.
+func SetMiWiFiSource(fn func() (miwifi.Snapshot, bool), lanIface string) {
+	miwifiSourceMu.Lock()
+	miwifiSnapshotFn = fn
+	miwifiLANInterface = strings.TrimSpace(lanIface)
+	miwifiSourceMu.Unlock()
+}
+
+func activeMiWiFiSource() (func() (miwifi.Snapshot, bool), string) {
+	miwifiSourceMu.RLock()
+	fn, lan := miwifiSnapshotFn, miwifiLANInterface
+	miwifiSourceMu.RUnlock()
+	return fn, lan
+}
+
+// BuildMiWiFiLedger builds a DHCPLedger from a MiWiFi router Snapshot plus optional LAN neighbors.
+func BuildMiWiFiLedger(snap miwifi.Snapshot, neighbors []byte, now int64) DHCPLedger {
+	authOK := snap.Health.AuthState == miwifi.AuthOK
+	out := DHCPLedger{
+		Sources: map[string]bool{
+			"config":     authOK,
+			"interfaces": authOK && snap.DHCPPool != nil,
+			"leases":     authOK,
+			"neighbors":  true,
+		},
+		Pools:   []DHCPPool{},
+		Entries: []LedgerAddress{},
+	}
+	if snap.DHCPPool != nil && snap.DHCPPool.Enabled {
+		out.Pools = append(out.Pools, DHCPPool{
+			Interface: "lan",
+			Start:     snap.DHCPPool.StartIP,
+			End:       snap.DHCPPool.EndIP,
+			Lease:     snap.DHCPPool.LeaseTime,
+		})
+	}
+	type identity struct{ ip, mac string }
+	rows := map[identity]*LedgerAddress{}
+	static := map[string]map[string]bool{}
+	owners := map[string]map[string]bool{}
+	row := func(ip, mac string) *LedgerAddress {
+		k := identity{ip, mac}
+		if rows[k] == nil {
+			rows[k] = &LedgerAddress{IP: ip, MAC: mac, Kind: "observed"}
+			if owners[ip] == nil {
+				owners[ip] = map[string]bool{}
+			}
+			owners[ip][mac] = true
+		}
+		return rows[k]
+	}
+	for _, b := range snap.DHCPBindings {
+		addr, err := netip.ParseAddr(b.IP)
+		mac := ledgerMAC(b.MAC)
+		if err != nil || !addr.Is4() || mac == "" {
+			continue
+		}
+		r := row(addr.String(), mac)
+		r.Name, r.Kind = b.Name, "static"
+		if static[mac] == nil {
+			static[mac] = map[string]bool{}
+		}
+		static[mac][r.IP] = true
+	}
+	for _, cl := range snap.Clients {
+		addr, err := netip.ParseAddr(cl.IP)
+		mac := ledgerMAC(cl.MAC)
+		if err != nil || !addr.Is4() || mac == "" {
+			continue
+		}
+		r := row(addr.String(), mac)
+		if r.Kind != "static" {
+			if cl.FixedIP {
+				r.Kind = "static"
+			} else {
+				r.Kind = "dynamic"
+			}
+		}
+		if r.Name == "" {
+			r.Name = cl.Name
+		}
+		if cl.Online {
+			r.LastSeen = now
+		}
+	}
+	parseLedgerNeighbors(neighbors, now, row, out.Sources)
+	changedMAC := map[string]bool{}
+	for _, r := range rows {
+		if r.Kind == "dynamic" && len(static[r.MAC]) > 0 && !static[r.MAC][r.IP] {
+			r.Kind = "conflict"
+			changedMAC[r.MAC] = true
+		}
+	}
+	for _, r := range rows {
+		if len(owners[r.IP]) > 1 || (changedMAC[r.MAC] && static[r.MAC][r.IP]) {
+			r.Kind = "conflict"
+		}
+		out.Entries = append(out.Entries, *r)
+	}
+	sort.Slice(out.Entries, func(i, j int) bool {
+		a, b := out.Entries[i], out.Entries[j]
+		if (a.Kind == "conflict") != (b.Kind == "conflict") {
+			return a.Kind == "conflict"
+		}
+		if a.IP == b.IP {
+			return a.MAC < b.MAC
+		}
+		return netip.MustParseAddr(a.IP).Less(netip.MustParseAddr(b.IP))
+	})
+	return out
 }
 
 func poolPrefixes(raw []byte) (map[string]netip.Prefix, bool) {
@@ -234,31 +355,48 @@ func parseLedgerNeighbors(neighbors []byte, now int64, row func(ip, mac string) 
 }
 
 func ReadLedger(ctx context.Context, secs []InventorySection, configKnown, withPools bool, deps LedgerDeps) DHCPLedger {
-	var prefixes map[string]netip.Prefix
-	var netKnown bool
-	if withPools && deps.RunCmd != nil {
-		b, err := deps.RunCmd(ctx, "ubus", "call", "network.interface", "dump")
-		if err == nil {
-			prefixes, netKnown = poolPrefixes(b)
+	var out DHCPLedger
+	if fn, lanIface := activeMiWiFiSource(); fn != nil {
+		snap, _ := fn()
+		var neighbors []byte
+		var nerr error
+		if deps.RunCmd != nil && lanIface != "" {
+			neighbors, nerr = deps.RunCmd(ctx, "ip", "-4", "neigh", "show", "dev", lanIface)
+			if nerr != nil {
+				neighbors = nil
+			}
 		}
-	}
-	var leases []byte
-	var lerr error
-	if deps.ReadLeases != nil {
-		leases, lerr = deps.ReadLeases("/tmp/dhcp.leases")
-	}
-	var neighbors []byte
-	var nerr error
-	if deps.RunCmd != nil {
-		neighbors, nerr = deps.RunCmd(ctx, "ip", "-4", "neigh", "show", "dev", "br-lan")
-		if nerr != nil {
-			neighbors = nil
+		out = BuildMiWiFiLedger(snap, neighbors, time.Now().Unix())
+		if lanIface != "" && deps.RunCmd != nil {
+			out.Sources["neighbors"] = out.Sources["neighbors"] && nerr == nil
 		}
+	} else {
+		var prefixes map[string]netip.Prefix
+		var netKnown bool
+		if withPools && deps.RunCmd != nil {
+			b, err := deps.RunCmd(ctx, "ubus", "call", "network.interface", "dump")
+			if err == nil {
+				prefixes, netKnown = poolPrefixes(b)
+			}
+		}
+		var leases []byte
+		var lerr error
+		if deps.ReadLeases != nil {
+			leases, lerr = deps.ReadLeases("/tmp/dhcp.leases")
+		}
+		var neighbors []byte
+		var nerr error
+		if deps.RunCmd != nil {
+			neighbors, nerr = deps.RunCmd(ctx, "ip", "-4", "neigh", "show", "dev", "br-lan")
+			if nerr != nil {
+				neighbors = nil
+			}
+		}
+		out = BuildLedger(secs, prefixes, leases, neighbors, time.Now().Unix())
+		out.Sources["config"], out.Sources["interfaces"] = configKnown, netKnown
+		out.Sources["neighbors"] = out.Sources["neighbors"] && nerr == nil
+		out.Sources["leases"] = out.Sources["leases"] && lerr == nil
 	}
-	out := BuildLedger(secs, prefixes, leases, neighbors, time.Now().Unix())
-	out.Sources["config"], out.Sources["interfaces"] = configKnown, netKnown
-	out.Sources["neighbors"] = out.Sources["neighbors"] && nerr == nil
-	out.Sources["leases"] = out.Sources["leases"] && lerr == nil
 	if deps.Audit != nil {
 		deps.Audit.Mu.RLock()
 		for i := range out.Entries {

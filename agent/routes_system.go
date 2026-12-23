@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"homelab-agent/internal/httpx"
+	"homelab-agent/internal/ops"
 	"homelab-agent/internal/sysx"
 	"io"
 	"log"
@@ -21,6 +23,9 @@ var (
 	}
 	systemRebootDelay = 2 * time.Second
 	systemRebootExec  = func(ctx context.Context) error {
+		if isFNOSPlatform(activeSite()) {
+			return sysx.Command(ctx, "systemctl", "reboot").Run()
+		}
 		return sysx.Command(ctx, "reboot").Run()
 	}
 )
@@ -48,6 +53,10 @@ func (h systemRoutes) handleServiceControl(w http.ResponseWriter, r *http.Reques
 	}
 	if err := decodeJSONBody(w, r, &body, 4096); err != nil {
 		writeDecodeJSONError(w, err, "bad json")
+		return
+	}
+	if isFNOSPlatform(a.siteConfig()) {
+		h.handleFNOSServiceControl(w, r, body.Name, body.Action)
 		return
 	}
 	allowed := map[string]bool{
@@ -109,8 +118,64 @@ func (h systemRoutes) handleServiceControl(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+func (h systemRoutes) handleFNOSServiceControl(w http.ResponseWriter, r *http.Request, name, action string) {
+	a := h.a
+	svc, ok := a.siteConfig().SystemdServiceByID(name)
+	if !ok {
+		writeAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "service not allowed")
+		return
+	}
+	if action != "start" && action != "stop" && action != "restart" {
+		writeAPIError(w, http.StatusBadRequest, httpx.CodeBadRequest, "invalid action")
+		return
+	}
+	if action == "stop" && !svc.AllowStop {
+		writeAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "该主机服务受保护，禁止停止")
+		return
+	}
+	if action == "restart" && !svc.AllowRestart {
+		writeAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "该主机服务受保护，禁止重启")
+		return
+	}
+	if action == "stop" || action == "restart" {
+		if !a.confirmed(r, "service-stop", name+":"+action) {
+			writeAPIError(w, http.StatusPreconditionRequired, httpx.CodeConfirmRequired, "需要二次确认")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	out, err := systemExecCombined(ctx, "systemctl", action, svc.Unit)
+	svcs := readHostServices()
+	a.cache.mu.Lock()
+	a.cache.hostServices = svcs
+	a.cache.mu.Unlock()
+	a.publishTelemetryOnce()
+	level := "notice"
+	if action == "stop" {
+		level = "warn"
+	}
+	a.recordAudit("operation", level, fmt.Sprintf("主机服务控制 %s %s", name, action), map[string]string{
+		"service": name,
+		"unit":    svc.Unit,
+		"action":  action,
+		"ok":      strconv.FormatBool(err == nil),
+		"client":  requestClientIP(r),
+	})
+	if err != nil {
+		log.Printf("system: systemd %s %s failed: %v (output=%q)", svc.Unit, action, err, strings.TrimSpace(string(out)))
+		writeAPIError(w, http.StatusInternalServerError, httpx.CodeInternalError, "服务控制执行失败")
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
 func (h systemRoutes) handleSystemSQM(w http.ResponseWriter, r *http.Request) {
 	a := h.a
+	if isFNOSPlatform(a.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持 SQM 队列控制")
+		return
+	}
 	if r.Method == http.MethodGet {
 		writeJSON(w, readSQMConfig())
 		return
@@ -159,6 +224,10 @@ func (h systemRoutes) handleSystemFan(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return
 	}
+	if isFNOSPlatform(a.siteConfig()) && !a.sub.fan.Available() {
+		writeUnsupportedPlatform(w, "当前主机未暴露风扇 PWM 控制接口")
+		return
+	}
 	var req FanControlRequest
 	if err := decodeJSONBody(w, r, &req, 4096); err != nil {
 		writeDecodeJSONError(w, err, "invalid json")
@@ -181,6 +250,10 @@ func (h systemRoutes) handleWANReconnect(w http.ResponseWriter, r *http.Request)
 	a := h.a
 	if r.Method != http.MethodPost {
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
+		return
+	}
+	if isFNOSPlatform(a.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主机不负责 WAN 拨号，请在主路由器操作")
 		return
 	}
 	if !a.confirmed(r, "wan-reconnect", "wan") {
@@ -209,6 +282,21 @@ func (h systemRoutes) handleSystemBackup(w http.ResponseWriter, r *http.Request)
 	a := h.a
 	if r.Method != http.MethodGet {
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
+		return
+	}
+	if isFNOSPlatform(a.siteConfig()) {
+		var buf bytes.Buffer
+		if err := ops.BuildDataDirBackupArchive(&buf, a.life.cfg.DataDir, 32<<20); err != nil {
+			writeAPIError(w, http.StatusInternalServerError, httpx.CodeInternalError, "主机配置备份失败")
+			return
+		}
+		raw := buf.Bytes()
+		w.Header().Set("Cache-Control", "no-store")
+		filename := fmt.Sprintf("eq13-homelab-backup-%s.tar.gz", time.Now().In(cstZone).Format("20060102-1504"))
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+		w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+		_, _ = w.Write(raw)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
@@ -261,11 +349,20 @@ func (h systemRoutes) handleSystemReboot(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !a.confirmed(r, "reboot", "router") {
+	isFNOS := isFNOSPlatform(a.siteConfig())
+	confirmed := a.confirmed(r, "reboot", "router")
+	if isFNOS && !confirmed {
+		confirmed = a.confirmed(r, "reboot", "host")
+	}
+	if !confirmed {
 		writeAPIError(w, http.StatusPreconditionRequired, httpx.CodeConfirmRequired, "需要二次确认")
 		return
 	}
-	a.recordAudit("operation", "warn", "触发主路由重启", map[string]string{"client": requestClientIP(r)})
+	summary := "触发主路由重启"
+	if isFNOS {
+		summary = "触发 NAS 主机重启"
+	}
+	a.recordAudit("operation", "warn", summary, map[string]string{"client": requestClientIP(r)})
 	writeJSON(w, map[string]any{"ok": true, "accepted": true, "message": "rebooting in 2s"})
 	baseCtx := a.agentBaseContext()
 	delay := systemRebootDelay

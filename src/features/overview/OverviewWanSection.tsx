@@ -11,8 +11,11 @@ import {
 } from "../../components/v5/KubaiIcons";
 import type { NetworkSnapshot, SnapshotFreshness } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
+import { isDualNodeMode, isFnosMode, resolveCapabilities } from "../../engine/capabilities";
+import { dataVolumes } from "../../engine/liveAdapter";
 import { IspCarrierLogo } from "../../components/IspCarrierLogo";
-import { N150Chassis } from "../../components/N150Chassis";
+import { HardwareGlyph } from "../../components/HardwareGlyph";
+import { ChassisThumbnailSwitch } from "../../components/ChassisTwinSwitch";
 import { CapsuleSeg, DualAreaChart, VendorLatencyGrid, fmtGb, fmtMbps, fmtUptimeZh } from "../../components/v5/UniFiPrimitives";
 
 export interface OverviewChartSeries {
@@ -238,6 +241,11 @@ export function OverviewWanSection({
   onOpenDrive,
   onOpenEvents,
 }: OverviewWanSidebarProps) {
+  const caps = resolveCapabilities(snap);
+  const dualNode = isDualNodeMode(caps) && Boolean(snap.gatewayRouter);
+  const fnosMode = isFnosMode(caps);
+  const volumes = dataVolumes(snap.storage);
+  const dualNvme = volumes.length >= 2 && volumes.every((d) => d.driveBus === "nvme" || d.interface.includes("NVMe"));
   const routingItems =
     liveApps.length > 0
       ? liveApps.slice(0, 6)
@@ -258,7 +266,13 @@ export function OverviewWanSection({
           title={tr("查看硬件与物理网口")}
         >
           <div className="flex h-[122px] w-full items-center justify-center">
-            <N150Chassis size={212} leads ports={snap.ports} />
+            <ChassisThumbnailSwitch
+              chassisProfile={caps.chassisProfile}
+              size={212}
+              leads
+              ports={snap.ports}
+              router={snap.router}
+            />
           </div>
           <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
             {tr("运行 {0}", fmtUptimeZh(snap.router.uptimeSec))}
@@ -270,7 +284,15 @@ export function OverviewWanSection({
             <span className="font-semibold text-[var(--u5-ink)]">{upPorts}/{snap.ports.length}</span>{" "}{tr("口")}
           </button>
           <button type="button" onClick={onOpenRadio} className="hover:text-[var(--u5-blue)]">
-            <span className="font-semibold text-[var(--u5-ink)]">{snap.apNodes.length}</span> AP
+            {dualNode ? (
+              <>
+                <span className="font-semibold text-[var(--u5-ink)]">{Math.max(snap.apNodes.length, 2)}</span>{" "}{tr("频段")}
+              </>
+            ) : (
+              <>
+                <span className="font-semibold text-[var(--u5-ink)]">{snap.apNodes.length}</span> AP
+              </>
+            )}
           </button>
           <button type="button" onClick={onOpenClients} className="hover:text-[var(--u5-blue)]">
             <span className="font-semibold text-[var(--u5-ink)]">{onlineCount}</span>{" "}{tr("终端")}
@@ -285,23 +307,37 @@ export function OverviewWanSection({
           value={sidebarTab}
           onChange={onSidebarTabChange}
           options={[
-            { id: "wan1", label: "WAN1" },
+            { id: "wan1", label: dualNode ? "WAN" : "WAN1" },
             { id: "tailscale", label: "Tailscale" },
           ]}
         />
 
         {sidebarTab === "wan1" ? (
           <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
+            {dualNode && snap.gatewayRouter && (
+              <div className="flex items-center justify-between gap-3 py-[3px]">
+                <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("主路由")}</span>
+                <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+                  {snap.gatewayRouter.ip}
+                </span>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3 py-[3px]">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">WAN IPv4</span>
-              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">{snap.router.wanIp || "-"}</span>
-            </div>
-            <div className="flex items-center justify-between gap-3 py-[3px]">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("IPv6 前缀")}</span>
-              <span className="u5-mono truncate text-right text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink)]">
-                {snap.router.wanAddress?.ipv6Prefix || "-"}
+              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">
+                {snap.router.wanProto === "dhcp" ? "WAN (DHCP)" : "WAN IPv4"}
+              </span>
+              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+                {snap.router.wanIp || snap.gatewayRouter?.wanIp || "—"}
               </span>
             </div>
+            {(snap.router.wanAddress?.ipv6Prefix || snap.gatewayRouter?.wanIpv6 || !fnosMode) && (
+              <div className="flex items-center justify-between gap-3 py-[3px]">
+                <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("IPv6 前缀")}</span>
+                <span className="u5-mono truncate text-right text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink)]">
+                  {snap.router.wanAddress?.ipv6Prefix || snap.gatewayRouter?.wanIpv6 || "-"}
+                </span>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3 py-[3px]">
               <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("CPU / 内存")}</span>
               <span className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)]">
@@ -358,9 +394,13 @@ export function OverviewWanSection({
       <section className="flex flex-col gap-2 border-t border-[var(--u5-hairline)] pt-3.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
-            <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={17} />
+            {dualNode || snap.router.modemLabel || !snap.router.ispCarrierId || snap.router.ispCarrierId === "other" ? (
+              <HardwareGlyph kind="modem-ont" size="xs" />
+            ) : (
+              <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={17} />
+            )}
             <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">
-              {snap.router.ispDisplay || snap.router.ispName || tr("宽带接入")}
+              {snap.router.modemLabel || snap.router.ispDisplay || snap.router.ispName || tr("宽带接入")}
             </span>
           </div>
           <button type="button" onClick={onOpenSpeed} className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline">
@@ -372,7 +412,17 @@ export function OverviewWanSection({
           <div className="flex items-center justify-between py-0.5">
             <span className="text-[var(--u5-ink-2)]">{tr("24 小时流量")}</span>
             <span className="u5-mono font-medium text-[var(--u5-ink)]">
-              {fmtGb(total24hGb)} <span className="text-[var(--u5-ink-3)]">{tr("({0}% 代理)", proxySharePct)}</span>
+              {fmtGb(total24hGb)}{" "}
+              <span
+                className="text-[var(--u5-ink-3)]"
+                title={
+                  dualNode
+                    ? tr("仅统计经 NAS Mihomo 转发的流量，含指向该代理的局域网终端，不含终端本机独立代理")
+                    : undefined
+                }
+              >
+                {dualNode ? tr("({0}% NAS 代理)", proxySharePct) : tr("({0}% 代理)", proxySharePct)}
+              </span>
             </span>
           </div>
           <div className="flex items-center justify-between py-0.5">
@@ -398,9 +448,11 @@ export function OverviewWanSection({
                 {snap.wanUptime !== null ? `${snap.wanUptime.toFixed(2)}%` : snap.wanOnline ? "100%" : tr("离线")}
               </span>
             </span>
-            <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-              {tr("重拨 {0}", typeof snap.router.wanAddress?.redials === "number" ? tr("{0} 次", snap.router.wanAddress.redials) : "—")}
-            </span>
+            {caps.wanAddressHistory && (
+              <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                {tr("重拨 {0}", typeof snap.router.wanAddress?.redials === "number" ? tr("{0} 次", snap.router.wanAddress.redials) : "—")}
+              </span>
+            )}
           </div>
           <IspHealthBar timeline={snap.ispTimeline} />
         </div>
@@ -457,8 +509,17 @@ export function OverviewWanSection({
           <div className="flex items-center justify-between gap-3 py-[2px]">
             <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("本地存储")}</span>
             <button type="button" onClick={onOpenDrive} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)] hover:text-[var(--u5-blue)]">
-              {nvmeDrive ? `NVMe ${typeof nvmeDrive.tempC === "number" && nvmeDrive.tempC > 0 ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}` : "-"}
-              {sataDrive ? `  SATA ${sataDrive.state === "standby" ? tr("休眠") : typeof sataDrive.tempC === "number" && sataDrive.tempC > 0 ? `${Math.round(sataDrive.tempC)}°C` : "—"}` : ""}
+              {dualNvme
+                ? volumes
+                    .slice(0, 2)
+                    .map((d) => `${d.mountPoint || d.name} ${typeof d.tempC === "number" && d.tempC > 0 ? `${Math.round(d.tempC)}°C` : "—"}`)
+                    .join("  ")
+                : (
+                  <>
+                    {nvmeDrive ? `NVMe ${typeof nvmeDrive.tempC === "number" && nvmeDrive.tempC > 0 ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}` : "-"}
+                    {sataDrive ? `  ${sataDrive.driveBus === "nvme" || sataDrive.interface.includes("NVMe") ? "NVMe" : "SATA"} ${sataDrive.state === "standby" ? tr("休眠") : typeof sataDrive.tempC === "number" && sataDrive.tempC > 0 ? `${Math.round(sataDrive.tempC)}°C` : "—"}` : ""}
+                  </>
+                )}
             </button>
           </div>
         </div>

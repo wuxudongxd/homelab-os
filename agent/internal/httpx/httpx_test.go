@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -110,6 +111,49 @@ func TestClientIPAndDirectPeerIP(t *testing.T) {
 	}
 }
 
+func TestTrustedProxyMatcherUnwrapAndFailClosed(t *testing.T) {
+	t.Cleanup(func() { SetTrustedProxyMatcher(nil) })
+
+	trustedIP := net.ParseIP("198.51.100.2")
+	SetTrustedProxyMatcher(func(ip net.IP) bool {
+		return ip != nil && ip.Equal(trustedIP)
+	})
+
+	// Trusted non-loopback proxy unwraps rightmost valid X-Forwarded-For hop across ClientIP/ClientIPHop.
+	reqTrusted := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqTrusted.RemoteAddr = "198.51.100.2:41234"
+	reqTrusted.Header.Set("X-Forwarded-For", "203.0.113.99, 192.0.2.45")
+	if !IsTrustedProxyPeer(reqTrusted) {
+		t.Fatal("expected 198.51.100.2 to match IsTrustedProxyPeer")
+	}
+	if ipStr, direct := ClientIPHop(reqTrusted); ipStr != "192.0.2.45" || direct {
+		t.Fatalf("trusted proxy ClientIPHop=(%q, %v), want (192.0.2.45, false)", ipStr, direct)
+	}
+	if got := ClientIP(reqTrusted); got != "192.0.2.45" {
+		t.Fatalf("trusted proxy ClientIP=%q, want 192.0.2.45", got)
+	}
+
+	// Untrusted sibling peer cannot spoof X-Forwarded-For.
+	reqUntrusted := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqUntrusted.RemoteAddr = "198.51.100.9:51234"
+	reqUntrusted.Header.Set("X-Forwarded-For", "192.0.2.45")
+	if IsTrustedProxyPeer(reqUntrusted) {
+		t.Fatal("untrusted sibling peer must not match IsTrustedProxyPeer")
+	}
+	if ipStr, direct := ClientIPHop(reqUntrusted); ipStr != "198.51.100.9" || direct {
+		t.Fatalf("untrusted peer ClientIPHop=(%q, %v), want (198.51.100.9, false)", ipStr, direct)
+	}
+
+	// Resetting matcher to nil restores loopback-only behavior.
+	SetTrustedProxyMatcher(nil)
+	if IsTrustedProxyPeer(reqTrusted) {
+		t.Fatal("resetting matcher to nil must restore loopback-only trust")
+	}
+	if got := ClientIP(reqTrusted); got != "198.51.100.2" {
+		t.Fatalf("after nil reset ClientIP=%q, want direct peer 198.51.100.2", got)
+	}
+}
+
 func TestErrorCodesContract(t *testing.T) {
 	snakeCase := regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`)
 	codes := AllErrorCodes()
@@ -148,6 +192,7 @@ func TestErrorCodesContract(t *testing.T) {
 		{http.StatusPreconditionRequired, CodePreconditionRequired},
 		{http.StatusTooManyRequests, CodeRateLimited},
 		{http.StatusBadGateway, CodeBadGateway},
+		{http.StatusNotImplemented, CodeUnsupportedPlatform},
 		{http.StatusServiceUnavailable, CodeServiceUnavailable},
 		{http.StatusGatewayTimeout, CodeGatewayTimeout},
 		{http.StatusInternalServerError, CodeInternalError},

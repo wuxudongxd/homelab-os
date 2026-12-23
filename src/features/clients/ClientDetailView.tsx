@@ -7,6 +7,7 @@ import type {
   LiveClientAuditEvent,
   LiveClientThroughputResponse,
 } from "../../engine/liveAdapter";
+import { resolveCapabilities } from "../../engine/capabilities";
 import { classifyAppCategory } from "../../engine/appCategory";
 import { ClientPathStrip } from "../../components/v5/ClientPathStrip";
 import { ConnectionLogList } from "../../components/v5/ConnectionLogList";
@@ -218,6 +219,7 @@ function ClientAppsAndLogsSection({
 
 function ClientGovernanceSection({
   client,
+  snap,
   bandLabel,
   policyLabel,
   compact,
@@ -226,6 +228,7 @@ function ClientGovernanceSection({
   onOpenTimeline,
 }: {
   client: ClientDevice;
+  snap: NetworkSnapshot;
   bandLabel: string;
   policyLabel: string;
   compact: boolean;
@@ -233,6 +236,8 @@ function ClientGovernanceSection({
   onToggleFixedIp: (id: string) => void;
   onOpenTimeline: () => void;
 }) {
+  const caps = resolveCapabilities(snap);
+  const showStaticDhcpRow = caps.staticDhcpRead || caps.staticDhcpWrite;
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
       <section className="u5-m-card u5-detail-card flex flex-col p-4 md:border md:border-[var(--u5-hairline)] md:shadow-none lg:col-span-7">
@@ -240,19 +245,27 @@ function ClientGovernanceSection({
           <span className="font-semibold text-[var(--u5-ink)]">{tr("设备管控")}</span>
         </div>
 
-        <div className="flex min-h-[44px] items-center justify-between gap-3 text-[length:var(--u5-fs-base)]">
-          <span className="text-[var(--u5-ink)]">{tr("静态 IP 绑定")}</span>
-          <div className="flex items-center gap-3">
-            {client.ip && <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{client.ip}</span>}
-            <ToggleSwitch
-              checked={client.fixedIp}
-              ariaLabel={tr("静态 IP 绑定")}
-              onChange={() => onToggleFixedIp(client.id)}
-            />
+        {showStaticDhcpRow && (
+          <div className="flex min-h-[44px] items-center justify-between gap-3 text-[length:var(--u5-fs-base)]">
+            <span className="text-[var(--u5-ink)]">{tr("静态 IP 绑定")}</span>
+            <div className="flex items-center gap-3">
+              {client.ip && <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{client.ip}</span>}
+              {caps.staticDhcpWrite ? (
+                <ToggleSwitch
+                  checked={client.fixedIp}
+                  ariaLabel={tr("静态 IP 绑定")}
+                  onChange={() => onToggleFixedIp(client.id)}
+                />
+              ) : (
+                <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
+                  {client.fixedIp ? tr("静态保留") : tr("动态分配")}
+                </span>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
-        <div className="flex min-h-[44px] items-center justify-between gap-3 border-t border-[var(--u5-hairline)] text-[length:var(--u5-fs-base)]">
+        <div className={`flex min-h-[44px] items-center justify-between gap-3 text-[length:var(--u5-fs-base)] ${showStaticDhcpRow ? "border-t border-[var(--u5-hairline)]" : ""}`}>
           <span className="text-[var(--u5-ink)]">{tr("代理分流策略")}</span>
           <span
             className={`text-[length:var(--u5-fs-sm)] font-medium ${
@@ -273,9 +286,11 @@ function ClientGovernanceSection({
             mac={client.mac}
             name={client.alias || client.name}
             wired={client.band === "wired"}
+            pauseEnabled={caps.devicePause}
+            familyProtected={client.familyProtected}
           />
         </div>
-        <div className="flex flex-1 flex-col">{detailPolicySlot}</div>
+        {detailPolicySlot && <div className="flex flex-1 flex-col">{detailPolicySlot}</div>}
       </section>
 
       {compact ? (
@@ -283,6 +298,10 @@ function ClientGovernanceSection({
           <InsetKeyValueRow label={tr("IP 地址")} value={client.ip || "—"} copyValue={client.ip || undefined} />
           <InsetKeyValueRow label={tr("MAC 地址")} value={client.mac || "—"} copyValue={client.mac || undefined} />
           <InsetKeyValueRow label={tr("主机名")} value={client.localDns || client.hostname || "—"} />
+          {client.haRoom && <InsetKeyValueRow label={tr("所属房间")} value={client.haRoom} />}
+          {client.haName && client.haName !== (client.alias || client.name) && (
+            <InsetKeyValueRow label={tr("HA 名称")} value={client.haName} />
+          )}
           <InsetKeyValueRow label={tr("接入节点")} value={client.uplinkLabel || tr("主路由")} />
           <InsetKeyValueRow label={tr("设备型号")} value={client.model || client.name || "—"} />
           <button
@@ -305,9 +324,13 @@ function ClientGovernanceSection({
           <div className="flex flex-1 flex-col border-t border-[var(--u5-hairline)] pt-1 text-[length:var(--u5-fs-base)] lg:text-[length:var(--u5-fs-sm)]">
             <div className="divide-y divide-[var(--u5-hairline)]">
               {[
-                [tr("IP 地址"), client.ip || "-"],
-                [tr("MAC 地址"), client.mac || "-"],
-                [tr("主机名"), client.localDns || client.hostname || "-"],
+                [tr("IP 地址"), client.ip || "—"],
+                [tr("MAC 地址"), client.mac || "—"],
+                [tr("主机名"), client.localDns || client.hostname || "—"],
+                ...(client.haRoom ? [[tr("所属房间"), client.haRoom]] : []),
+                ...(client.haName && client.haName !== (client.alias || client.name)
+                  ? [[tr("HA 名称"), client.haName]]
+                  : []),
                 [tr("接入节点"), client.uplinkLabel || tr("主路由")],
                 [
                   tr("频段 / 信号"),
@@ -318,7 +341,7 @@ function ClientGovernanceSection({
                       }`,
                 ],
                 ...(client.experiencePct != null ? [[tr("接入质量"), `${client.experiencePct}%`]] : []),
-                [tr("设备型号"), client.model || client.name || "-"],
+                [tr("设备型号"), client.model || client.name || "—"],
               ].map(([k, v]) => (
                 <div key={k} className="flex min-h-[40px] items-center justify-between gap-3 lg:min-h-[36px]">
                   <span className="shrink-0 text-[var(--u5-ink-2)]">{k}</span>
@@ -506,6 +529,7 @@ export function ClientDetailView({
 
           <ClientGovernanceSection
             client={client}
+            snap={snap}
             bandLabel={bandLabel}
             policyLabel={policyLabel}
             compact={compact}

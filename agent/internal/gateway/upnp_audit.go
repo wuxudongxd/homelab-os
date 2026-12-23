@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"homelab-agent/internal/miwifi"
 	"homelab-agent/internal/sysx"
 )
 
@@ -250,7 +251,29 @@ func (d UPnPDeps) recoverFailedRestart(ctx context.Context, path string, orig, b
 	return errors.New("服务重启失败，租约文件已还原，请核对服务和映射状态")
 }
 
-// CollectUPnPStatus reads UPnP UCI config + leases and enriches them from ClientMaps.
+// BuildMiWiFiUPnPStatus projects a MiWiFi Snapshot into a UPnPStatus.
+func BuildMiWiFiUPnPStatus(snap miwifi.Snapshot) UPnPStatus {
+	if snap.Health.AuthState != miwifi.AuthOK {
+		return UPnPStatus{Known: false, Enabled: false, Leases: []UPnPLease{}}
+	}
+	leases := make([]UPnPLease, 0, len(snap.UPnP.Leases))
+	for _, l := range snap.UPnP.Leases {
+		leases = append(leases, UPnPLease{
+			Proto:   strings.ToUpper(l.Proto),
+			ExtPort: l.ExtPort,
+			IntAddr: l.IntAddr,
+			IntPort: l.IntPort,
+			Desc:    l.Desc,
+		})
+	}
+	return UPnPStatus{
+		Known:   snap.UPnP.Known,
+		Enabled: snap.UPnP.Enabled,
+		Leases:  leases,
+	}
+}
+
+// CollectUPnPStatus reads UPnP UCI config + leases (or MiWiFi snapshot on fnOS) and enriches them from ClientMaps.
 func CollectUPnPStatus(
 	ctx context.Context,
 	readUCI func(ctx context.Context, pkg string) ([]InventorySection, error),
@@ -258,21 +281,27 @@ func CollectUPnPStatus(
 	clients ClientMaps,
 	auditOutcome func(ctx context.Context, suffix, level string),
 ) UPnPStatus {
-	secs, err := readUCI(ctx, "upnpd")
-	if err != nil {
-		return UPnPStatus{Leases: []UPnPLease{}}
-	}
-	d := SystemUPnP(auditOutcome)
-	d.Read = readLeases
-	d.UCI = func(k string) string {
-		for _, s := range secs {
-			if s.ID == "config" {
-				return s.Options[strings.TrimPrefix(k, "upnpd.config.")]
-			}
+	var st UPnPStatus
+	if fn, _ := activeMiWiFiSource(); fn != nil {
+		snap, _ := fn()
+		st = BuildMiWiFiUPnPStatus(snap)
+	} else {
+		secs, err := readUCI(ctx, "upnpd")
+		if err != nil {
+			return UPnPStatus{Leases: []UPnPLease{}}
 		}
-		return ""
+		d := SystemUPnP(auditOutcome)
+		d.Read = readLeases
+		d.UCI = func(k string) string {
+			for _, s := range secs {
+				if s.ID == "config" {
+					return s.Options[strings.TrimPrefix(k, "upnpd.config.")]
+				}
+			}
+			return ""
+		}
+		st = d.Status()
 	}
-	st := d.Status()
 	if clients.Mu != nil && clients.IPToMAC != nil && clients.IPToName != nil {
 		clients.Mu.Lock()
 		for i := range st.Leases {

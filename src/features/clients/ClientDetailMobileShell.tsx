@@ -10,6 +10,7 @@ import {
   IconWifi as Wifi,
 } from "../../components/v5/KubaiIcons";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
+import { hasDevicePolicyRules, resolveCapabilities } from "../../engine/capabilities";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
 import { ConnectivityDiagnoser } from "../../components/control/ConnectivityDiagnoser";
 import type { ClientModalTab } from "../../components/v5/ClientDetailLogsPanel";
@@ -63,6 +64,13 @@ export function ClientDetailMobileShell({
     setShowMobileDiag(false);
   }, [client.id]);
 
+  const caps = resolveCapabilities(snap);
+  const canWriteStaticIp = caps.staticDhcpWrite;
+  const supportsDeviceRules = hasDevicePolicyRules(caps);
+  const showPolicyBtn = supportsDeviceRules || caps.devicePause;
+  const actionCols = 1 + (canWriteStaticIp ? 1 : 0) + (showPolicyBtn ? 1 : 0);
+  const actionGridCls =
+    actionCols === 3 ? "grid-cols-3" : actionCols === 2 ? "grid-cols-2" : "grid-cols-1";
   const hasTotal = isValidNum(client.totalRxGb) || isValidNum(client.totalTxGb);
   const totalVal = hasTotal
     ? (isValidNum(client.totalRxGb) ? client.totalRxGb : 0) + (isValidNum(client.totalTxGb) ? client.totalTxGb : 0)
@@ -196,7 +204,7 @@ export function ClientDetailMobileShell({
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-2 pt-0.5">
+          <div className={`grid ${actionGridCls} gap-2 pt-0.5`}>
             <button
               type="button"
               onClick={onStartEditAlias}
@@ -205,29 +213,33 @@ export function ClientDetailMobileShell({
               <Pencil size={16} strokeWidth={1.85} className="text-[var(--u5-ink-2)]" />
               <span>{tr("改名")}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onToggleFixedIp(client.id)}
-              className={`flex flex-col items-center justify-center gap-1.5 rounded-[var(--u5-r-panel)] border py-2.5 text-[length:var(--u5-fs-sm)] font-medium transition active:opacity-80 ${
-                client.fixedIp
-                  ? "border-[var(--u5-blue)] bg-[var(--u5-selected)] text-[var(--u5-blue)]"
-                  : "border-[var(--u5-border)] bg-[var(--u5-surface)] text-[var(--u5-ink)]"
-              }`}
-            >
-              <Lock size={16} strokeWidth={1.85} />
-              <span>{tr("固定 IP")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (onOpenPolicy && client.mac) onOpenPolicy(client.mac);
-                else onModalTabChange("overview");
-              }}
-              className="flex flex-col items-center justify-center gap-1.5 rounded-[var(--u5-r-panel)] border border-[var(--u5-border)] bg-[var(--u5-surface)] py-2.5 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink)] transition active:bg-[var(--u5-hover)]"
-            >
-              <Sliders size={16} strokeWidth={1.85} className="text-[var(--u5-ink-2)]" />
-              <span>{tr("限速")}</span>
-            </button>
+            {canWriteStaticIp && (
+              <button
+                type="button"
+                onClick={() => onToggleFixedIp(client.id)}
+                className={`flex flex-col items-center justify-center gap-1.5 rounded-[var(--u5-r-panel)] border py-2.5 text-[length:var(--u5-fs-sm)] font-medium transition active:opacity-80 ${
+                  client.fixedIp
+                    ? "border-[var(--u5-blue)] bg-[var(--u5-selected)] text-[var(--u5-blue)]"
+                    : "border-[var(--u5-border)] bg-[var(--u5-surface)] text-[var(--u5-ink)]"
+                }`}
+              >
+                <Lock size={16} strokeWidth={1.85} />
+                <span>{tr("固定 IP")}</span>
+              </button>
+            )}
+            {showPolicyBtn && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenPolicy && client.mac) onOpenPolicy(client.mac);
+                  else onModalTabChange("overview");
+                }}
+                className="flex flex-col items-center justify-center gap-1.5 rounded-[var(--u5-r-panel)] border border-[var(--u5-border)] bg-[var(--u5-surface)] py-2.5 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink)] transition active:bg-[var(--u5-hover)]"
+              >
+                <Sliders size={16} strokeWidth={1.85} className="text-[var(--u5-ink-2)]" />
+                <span>{supportsDeviceRules ? tr("限速") : tr("管控")}</span>
+              </button>
+            )}
           </div>
         </section>
       </div>

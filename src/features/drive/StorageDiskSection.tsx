@@ -1,5 +1,7 @@
 import { tr } from "../../i18n/index.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { StorageDrive } from "../../types/network";
+import { getDriveRootKey, isNvmeDrive } from "./DriveOverviewSection";
 import {
   IconRefresh as RotateCw,
 } from "../../components/v5/KubaiIcons";
@@ -16,12 +18,30 @@ import {
   type WakeReport,
 } from "../../components/tools/toolsApi";
 
-export type DiskRoot = "nvme" | "sata";
+export type DiskRoot = string;
 
-export const ROOTS = [
+export const ROOTS: ReadonlyArray<{ id: string; label: string }> = [
   { id: "nvme", label: "NVMe" },
   { id: "sata", label: tr("机械盘") },
-] as const;
+];
+
+export function buildDriveRootOptions(drives?: ReadonlyArray<StorageDrive>): ReadonlyArray<{ id: string; label: string }> {
+  if (!drives || drives.length === 0) return ROOTS;
+  const seen = new Set<string>();
+  const out: Array<{ id: string; label: string }> = [];
+  for (const d of drives) {
+    const id = getDriveRootKey(d);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const label = d.name && !/^(nvme|sata)$/i.test(d.name)
+      ? d.name
+      : isNvmeDrive(d)
+        ? "NVMe"
+        : tr("机械盘");
+    out.push({ id, label });
+  }
+  return out.length > 0 ? out : ROOTS;
+}
 
 export const POWER: Record<string, string> = {
   active: tr("运行中"),
@@ -72,7 +92,15 @@ export function WakeList({ report }: { report: WakeReport }) {
   );
 }
 
-export function WakeSection({ hdIdleEndpoint = "/api/v1/system/hd-idle" }: { hdIdleEndpoint?: string }) {
+export function WakeSection({
+  hdIdleEndpoint = "/api/v1/system/hd-idle",
+  hasHdIdle = true,
+  hasWakeTrace = true,
+}: {
+  hdIdleEndpoint?: string;
+  hasHdIdle?: boolean;
+  hasWakeTrace?: boolean;
+}) {
   const [report, setReport] = useState<WakeReport | null>(null);
   const [hdIdle, setHdIdle] = useState<HdIdleConfig | null>(null);
   const [savingIdle, setSavingIdle] = useState(false);
@@ -82,20 +110,24 @@ export function WakeSection({ hdIdleEndpoint = "/api/v1/system/hd-idle" }: { hdI
 
   useEffect(() => {
     const ctrl = new AbortController();
-    getJSON<WakeReport>("/api/v1/tools/storage/wake", ctrl.signal)
-      .then(setReport)
-      .catch((e) => {
-        if (!ctrl.signal.aborted) setFeedback((f) => ({ ...f, error: errorText(e) }));
-      });
-    getJSON<HdIdleConfig>(hdIdleEndpoint, ctrl.signal)
-      .then((cfg) => {
-        if (!ctrl.signal.aborted) setHdIdle(cfg);
-      })
-      .catch((err) => {
-        if (!ctrl.signal.aborted) console.warn("Failed to load hd-idle config", err);
-      });
+    if (hasWakeTrace) {
+      getJSON<WakeReport>("/api/v1/tools/storage/wake", ctrl.signal)
+        .then(setReport)
+        .catch((e) => {
+          if (!ctrl.signal.aborted) setFeedback((f) => ({ ...f, error: errorText(e) }));
+        });
+    }
+    if (hasHdIdle) {
+      getJSON<HdIdleConfig>(hdIdleEndpoint, ctrl.signal)
+        .then((cfg) => {
+          if (!ctrl.signal.aborted) setHdIdle(cfg);
+        })
+        .catch((err) => {
+          if (!ctrl.signal.aborted) console.warn("Failed to load hd-idle config", err);
+        });
+    }
     return () => ctrl.abort();
-  }, [reload, hdIdleEndpoint]);
+  }, [reload, hdIdleEndpoint, hasHdIdle, hasWakeTrace]);
 
   const updateHdIdle = async (nextEnabled: boolean, nextMinutes: number) => {
     if (savingIdle) return;
@@ -184,19 +216,26 @@ export function WakeSection({ hdIdleEndpoint = "/api/v1/system/hd-idle" }: { hdI
   );
 }
 
-export function SmartSection() {
-  const [disk, setDisk] = useState<DiskRoot>("nvme");
+export function SmartSection({ drives }: { drives?: ReadonlyArray<StorageDrive> } = {}) {
+  const options = useMemo(() => buildDriveRootOptions(drives), [drives]);
+  const [disk, setDisk] = useState<DiskRoot>(() => options[0]?.id ?? "nvme");
   const [report, setReport] = useState<SmartReport | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
+    if (options.length > 0 && !options.some((o) => o.id === disk)) {
+      setDisk(options[0].id);
+    }
+  }, [options, disk]);
+
+  useEffect(() => {
     const ctrl = new AbortController();
     setReport(null);
     setError("");
     setLoading(true);
-    getJSON<SmartReport>(`/api/v1/tools/storage/smart?disk=${disk}`, ctrl.signal)
+    getJSON<SmartReport>(`/api/v1/tools/storage/smart?disk=${encodeURIComponent(disk)}`, ctrl.signal)
       .then(setReport)
       .catch((e) => {
         if (!ctrl.signal.aborted) setError(errorText(e));
@@ -210,7 +249,7 @@ export function SmartSection() {
   return (
     <div className="tool-stack">
       <div className="tool-bar">
-        <CapsuleSeg options={ROOTS} value={disk} onChange={setDisk} />
+        <CapsuleSeg options={options} value={disk} onChange={setDisk} />
         <Button
           variant="ghost"
           className="ml-auto tool-touch"

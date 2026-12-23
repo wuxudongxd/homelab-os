@@ -25,6 +25,7 @@ import (
 
 type cpuFreqStatus struct {
 	Available bool     `json:"available"`
+	Writable  bool     `json:"writable"`
 	Governor  string   `json:"governor,omitempty"`
 	Governors []string `json:"governors,omitempty"`
 	CurMhz    *int     `json:"curMhz,omitempty"`
@@ -43,6 +44,15 @@ func readCPUFreqInt(path string) (int, bool) {
 		return 0, false
 	}
 	return v, true
+}
+
+var cpuFreqProbeWritable = func(path string) bool {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 func readCPUFreqStatus(base string) cpuFreqStatus {
@@ -72,9 +82,11 @@ func readCPUFreqStatus(base string) cpuFreqStatus {
 	sort.Slice(cpus, func(i, j int) bool { return cpus[i].idx < cpus[j].idx })
 
 	out := cpuFreqStatus{Available: true}
-	if b, err := os.ReadFile(filepath.Join(cpus[0].path, "scaling_governor")); err == nil {
+	govPath := filepath.Join(cpus[0].path, "scaling_governor")
+	if b, err := os.ReadFile(govPath); err == nil {
 		out.Governor = strings.TrimSpace(string(b))
 	}
+	out.Writable = cpuFreqProbeWritable(govPath)
 	if b, err := os.ReadFile(filepath.Join(cpus[0].path, "scaling_available_governors")); err == nil {
 		out.Governors = strings.Fields(strings.TrimSpace(string(b)))
 	}
@@ -152,6 +164,10 @@ func (h gatewayDiagRoutes) handleCPUFreqPost(w http.ResponseWriter, r *http.Requ
 		writeAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "当前内核不支持 CPU 调频")
 		return
 	}
+	if !cur.Writable {
+		writeAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "当前运行环境为只读 sysfs，无法切换 CPU 调频策略")
+		return
+	}
 	if !slices.Contains(cur.Governors, gov) {
 		writeAPIError(w, http.StatusBadRequest, httpx.CodeBadRequest, "不支持的调频策略")
 		return
@@ -174,6 +190,9 @@ func (h gatewayDiagRoutes) handleCPUFreqPost(w http.ResponseWriter, r *http.Requ
 }
 
 func (h gatewayDiagRoutes) persistCPUFreqUCI(gov string) (bool, string) {
+	if isFNOSPlatform(activeSite()) {
+		return false, "已即时生效（Linux 主机未写入 OpenWrt 持久化配置）"
+	}
 	if !installedRouter {
 		return false, "已即时生效（非网关环境未写入开机持久化）"
 	}
@@ -285,6 +304,10 @@ func (h gatewayDiagRoutes) currentFirmwareVersion() string {
 }
 
 func (h gatewayDiagRoutes) handleOTAGet(w http.ResponseWriter, _ *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeJSON(w, otaCheckResult{CurrentVersion: h.deps.OSVersion(), Status: "unsupported"})
+		return
+	}
 	ops := h.deps.GatewayOps()
 	curVer := h.currentFirmwareVersion()
 	ops.otaMu.Lock()
@@ -302,6 +325,10 @@ func (h gatewayDiagRoutes) handleOTAGet(w http.ResponseWriter, _ *http.Request) 
 }
 
 func (h gatewayDiagRoutes) handleOTAPost(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持 OpenWrt OTA 固件检查")
+		return
+	}
 	ops := h.deps.GatewayOps()
 	curVer := h.currentFirmwareVersion()
 	ops.otaMu.Lock()

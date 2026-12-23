@@ -6,6 +6,7 @@ import { errorText, getJSON, postJSON } from "../tools/toolsApi";
 
 interface CpuFreqStatus {
   available: boolean;
+  writable?: boolean;
   governor?: string;
   governors?: string[];
   curMhz?: number;
@@ -39,11 +40,16 @@ export function CpuFreqRow() {
     return () => ctrl.abort();
   }, []);
 
-  if (!st || !st.available || !st.governors || st.governors.length === 0) return null;
+  if (!st || !st.available) return null;
 
-  const options = st.governors.map((g) => ({ value: g, label: GOV_LABELS[g] ?? g }));
+  const canWrite = st.writable !== false && Array.isArray(st.governors) && st.governors.length > 0;
+  const activeGov = st.governor ?? st.governors?.[0] ?? "";
+  const activeGovLabel = activeGov ? (GOV_LABELS[activeGov] ?? activeGov) : "";
+  if (!canWrite && st.curMhz == null && !activeGovLabel) return null;
+
+  const options = (st.governors ?? []).map((g) => ({ value: g, label: GOV_LABELS[g] ?? g }));
   const switchGov = async (gov: string) => {
-    if (busy || gov === st.governor) return;
+    if (!canWrite || busy || gov === st.governor) return;
     setBusy(true);
     setErr("");
     try {
@@ -66,12 +72,18 @@ export function CpuFreqRow() {
             {st.curMhz != null ? `${st.curMhz} MHz` : "—"}
           </span>
         </div>
-        <CapsuleSeg
-          className="[&>button]:!px-3.5"
-          value={st.governor ?? st.governors[0]}
-          onChange={(v) => void switchGov(v)}
-          options={options.map((o) => ({ id: o.value, label: o.label }))}
-        />
+        {canWrite ? (
+          <CapsuleSeg
+            className="[&>button]:!px-3.5"
+            value={activeGov}
+            onChange={(v) => void switchGov(v)}
+            options={options.map((o) => ({ id: o.value, label: o.label }))}
+          />
+        ) : activeGovLabel ? (
+          <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
+            {activeGovLabel}
+          </span>
+        ) : null}
       </div>
       {err && <div role="alert" className="text-[length:var(--u5-fs-sm)] text-[var(--u5-bad)]">{err}</div>}
     </div>

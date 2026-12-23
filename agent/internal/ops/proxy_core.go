@@ -68,6 +68,9 @@ func RecoverPendingNikkiRollback(dataDir string, cfg MihomoClientConfig) {
 	if dataDir == "" {
 		return
 	}
+	if _, err := os.Stat("/etc/init.d/nikki"); err != nil {
+		return
+	}
 	marker := NikkiPendingRollbackPath(dataDir)
 	origBytes, err := os.ReadFile(marker)
 	if err != nil || len(origBytes) == 0 {

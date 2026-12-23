@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"homelab-agent/internal/miwifi"
 	"homelab-agent/internal/model"
 	"homelab-agent/internal/sysx"
 	"homelab-agent/internal/traffic"
@@ -30,8 +31,9 @@ const (
 var DiagDomainRe = regexp.MustCompile(`^(?i)[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))+$`)
 
 type DiagDNS struct {
-	Available bool
-	Queries   int
+	Available     bool
+	RouterManaged bool
+	Queries       int
 	// The target device asked nothing; every field below describes what other
 	// devices saw. That is supporting evidence, never a finding about the target.
 	OtherOnly bool
@@ -228,6 +230,8 @@ func diagnoseDNSStep(f DiagFacts, who string) DiagStep {
 	switch {
 	case d.OtherOnly:
 		s.Status, s.Summary = "none", who+"近期没有查询该域名"
+	case !d.Available && d.RouterManaged:
+		s.Status, s.Summary = "none", "路由器托管 DNS（无本地查询日志）"
 	case !d.Available:
 		s.Status, s.Summary = "none", "查询日志不可读"
 	case d.Queries == 0:
@@ -484,9 +488,18 @@ func DiagnoseConnectivity(ctx context.Context, deps DiagDeps) DiagReport {
 	if mac != "" && deps.LookupControl != nil {
 		f.Ctl, f.EmergencySec = deps.LookupControl(mac)
 	}
+	miwifiFn, _ := activeMiWiFiSource()
+	if !f.WanKnown && miwifiFn != nil {
+		if snap, ok := miwifiFn(); ok && snap.Health.AuthState == miwifi.AuthOK && snap.WAN != nil {
+			f.WanKnown = true
+			f.WanOnline = snap.WAN.LinkUp && snap.WAN.IPv4 != ""
+		}
+	}
 	if f.Domain != "" {
 		if data, err := readFileTail(DefaultDnsmasqLogPath, diagDNSTail); err == nil {
 			f.DNS = ParseDnsmasqTail(data, f.Domain, ips)
+		} else if miwifiFn != nil {
+			f.DNS.RouterManaged = true
 		}
 	}
 	if deps.MihomoReqCtx != nil {

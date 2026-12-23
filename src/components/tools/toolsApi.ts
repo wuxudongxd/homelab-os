@@ -1,4 +1,6 @@
 import { tr } from "../../i18n/index.ts";
+import { resolveDockerProtection } from "../../engine/capabilities.ts";
+export { resolveDockerProtection };
 import { useDeferPageUpdate } from "../../engine/pageUpdate.ts";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { expectObject, HttpError, httpEventSource, httpGet, httpPost } from "../../lib/http";
@@ -279,9 +281,7 @@ export interface CaddyRoute {
 
 /** Containers whose stop and restart need a server confirmation. Mirrors dockerProtection in the agent. */
 export function dockerProtection(name: string): "" | "locked" | "guarded" {
-  if (name === "caddy-tls") return "locked";
-  if (name === "home-assistant" || name === "go2rtc") return "guarded";
-  return "";
+  return resolveDockerProtection({ name });
 }
 
 // ---- storage ----
@@ -292,7 +292,7 @@ export interface UsageEntry {
   dir: boolean;
 }
 export interface UsageResult {
-  root: "nvme" | "sata";
+  root: string;
   path: string;
   totalKb: number;
   entries: UsageEntry[];

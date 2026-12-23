@@ -1,11 +1,13 @@
 import { memo, useId, type CSSProperties } from "react";
 import { panelScaleY, projectCord, shell, type framePose } from "./useChassisOrbit";
+import { projectEQ13Cord } from "./eq13/useEQ13Orbit";
 
 // Faceplate coordinates. A USB attachment requires a known physical socket,
 // not the ordinal of a device in a negotiated-speed group.
 const connectors = {
-  dc:     {length: 59, w: 38, h: 38, gauge: 11, jacket: "#101114", light: "#55585c"},
-  rj45:   {length: 50, w: 39, h: 24, gauge: 8, jacket: "#52677c", light: "#d7e6f1"},
+  dc:      {length: 59, w: 38, h: 38, gauge: 11, jacket: "#101114", light: "#55585c"},
+  "ac-c8": {length: 56, w: 54, h: 28, gauge: 12, jacket: "#111318", light: "#4a4f5a"},
+  rj45:    {length: 50, w: 39, h: 24, gauge: 8, jacket: "#52677c", light: "#d7e6f1"},
   "usb-a": {length: 68, w: 60, h: 25, gauge: 10, jacket: "#162337", light: "#57677e"},
 };
 export interface CordFlowSpec {
@@ -34,6 +36,20 @@ export function cordFlowProfile(mbps: number | undefined): CordFlowSpec | null {
   return { durationMs, dash, opacity, coreOpacity };
 }
 
+type LeadOrigin = {
+  cx: number;
+  cy: number;
+  scaleY: number;
+  halfDepth: number;
+};
+
+const DEFAULT_LEAD_ORIGIN: LeadOrigin = {
+  cx: 480,
+  cy: 303,
+  scaleY: panelScaleY,
+  halfDepth: shell.depth / 2,
+};
+
 type LeadProps = {
   id: string;
   kind: keyof typeof connectors;
@@ -42,6 +58,9 @@ type LeadProps = {
   spread: number;
   plugged: boolean;
   isWan?: boolean;
+  /** True on host/NAS NICs (or UPLINK ports) where TX = upload (out) and RX = download (in). */
+  hostMode?: boolean;
+  origin?: LeadOrigin;
   rxMbps?: number;
   txMbps?: number;
   staticProject?: {
@@ -59,6 +78,8 @@ export const ChassisLead = memo(function ChassisLead({
   spread,
   plugged,
   isWan = false,
+  hostMode = false,
+  origin,
   rxMbps,
   txMbps,
   staticProject,
@@ -67,11 +88,12 @@ export const ChassisLead = memo(function ChassisLead({
   const uid = useId();
   const side = kind === "usb-a" ? -1 : 1;
   const collar = kind === "rj45" ? 18 : 0;
-  const px = (x - 480) * side;
-  const py = (y - 303) * panelScaleY;
-  const pz = side * (shell.depth / 2 + length);
+  const { cx, cy, scaleY, halfDepth } = origin ?? DEFAULT_LEAD_ORIGIN;
+  const px = (x - cx) * side;
+  const py = (y - cy) * scaleY;
+  const pz = side * (halfDepth + length);
   const preProjected = staticProject
-    ? projectCord(staticProject.project, px, py, pz, side, spread)
+    ? (origin ? projectEQ13Cord : projectCord)(staticProject.project, px, py, pz, side, spread)
     : null;
   const cordStyle: CSSProperties | undefined = staticProject
     ? {
@@ -79,16 +101,17 @@ export const ChassisLead = memo(function ChassisLead({
       }
     : undefined;
   // Physical packet direction:
-  // - WAN (ETH0): download (rxMbps) pours IN from outside (bottom -> jack); upload (txMbps) flows OUT (jack -> bottom).
-  // - LAN (ETH1-5): router forwarding download to AP/Apple TV/Server is txMbps flowing OUT (jack -> bottom); upload is rxMbps flowing IN.
+  // - Host mode (server NICs or UPLINK) & gateway WAN: download (rxMbps) pours IN (bk-cord-in); upload (txMbps) flows OUT (bk-cord-out).
+  // - Gateway LAN switch ports: router forwarding download to clients is txMbps flowing OUT; client upload is rxMbps flowing IN.
+  const directFlow = hostMode || isWan;
   const canFlow = kind === "rj45" && plugged;
-  const dlSpec = canFlow ? cordFlowProfile(isWan ? rxMbps : txMbps) : null;
-  const ulSpec = canFlow ? cordFlowProfile(isWan ? txMbps : rxMbps) : null;
-  const dlDirClass = isWan ? "bk-cord-in" : "bk-cord-out";
-  const ulDirClass = isWan ? "bk-cord-out" : "bk-cord-in";
+  const dlSpec = canFlow ? cordFlowProfile(directFlow ? rxMbps : txMbps) : null;
+  const ulSpec = canFlow ? cordFlowProfile(directFlow ? txMbps : rxMbps) : null;
+  const dlDirClass = directFlow ? "bk-cord-in" : "bk-cord-out";
+  const ulDirClass = directFlow ? "bk-cord-out" : "bk-cord-in";
   return (
     <div className="bk-lead" data-kind={kind} data-plugged={plugged} data-port={plugged ? id : undefined}
-      style={{left: px, top: py, "--socket": `${shell.depth / 2}px`, "--length": `${length}px`} as CSSProperties}>
+      style={{left: px, top: py, "--socket": `${halfDepth}px`, "--length": `${length}px`} as CSSProperties}>
       {kind === "rj45" && (
         <>
           {/* The clear insert fills the 66-unit opening, the spring tab seats in the notch. */}

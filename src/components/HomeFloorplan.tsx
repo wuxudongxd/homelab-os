@@ -5,6 +5,7 @@ import {
   IconUpload as Upload,
 } from "./v5/KubaiIcons";
 import { InspectorDialog } from "./clients/ClientUi";
+import { resolveCapabilities } from "../engine/capabilities";
 import type { NetworkSnapshot } from "../types/network";
 import {
   captureFloorplanSurvey,
@@ -107,6 +108,8 @@ export function HomeFloorplan({
   closeSettings?: () => void;
 }) {
   const live = useContext(LiveRefresh);
+  const caps = resolveCapabilities(snap);
+  const walkTestEnabled = caps.wifiWalkTest;
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [layoutState, setLayoutState] = useState<{
@@ -265,6 +268,7 @@ export function HomeFloorplan({
   };
 
   const handleCapturePoint = async (pt: { x: number; y: number }) => {
+    if (!walkTestEnabled) return;
     setSurveyUi((prev) => ({ ...prev, capturingAt: pt, feedback: null }));
     const res = await captureFloorplanSurvey({ x: pt.x, y: pt.y, clientMac: surveyUi.clientMac || undefined });
     if (res.ok && res.survey) {
@@ -313,14 +317,17 @@ export function HomeFloorplan({
   const activeCalSummary = ui.heatBand === "2.4g" ? field24g.summary : field5g.summary;
   const calBadgeText = activeCalSummary.mode === "calibrated" ? tr("实测校准 {0} 点", activeCalSummary.activeCount) : tr("模型推演");
 
+  const effectiveViewMode: FloorplanViewMode = walkTestEnabled ? ui.viewMode : "browse";
   const controls = (
     <FloorplanControls
-      viewMode={ui.viewMode}
+      viewMode={effectiveViewMode}
+      walkTestEnabled={walkTestEnabled}
       heatBand={ui.heatBand}
       onHeatBandChange={(heatBand) => setUi((prev) => ({ ...prev, heatBand }))}
       isMoved={isMoved}
       onResetPins={() => { setPinState({ local: defaultPins, remote: defaultPins }); persistPins(defaultPins); }}
       onSwitchViewMode={(next) => {
+        if (next === "survey" && !walkTestEnabled) return;
         setUi((prev) => ({ ...prev, viewMode: next, heatBand: next === "survey" && prev.heatBand === "off" ? "5g" : prev.heatBand }));
         setSurveyUi((prev) => ({ ...prev, feedback: null, needManualClient: next === "browse" ? false : prev.needManualClient }));
       }}
@@ -370,26 +377,28 @@ export function HomeFloorplan({
           <div className="grid gap-4 lg:grid-cols-12">
             <FloorplanSvgCanvas
               layout={layout} metrics={metrics} ports={snap.ports} apNodes={snap.apNodes} primaryApId={primaryApId}
-              pins={resolvedPins} heatBand={ui.heatBand} viewMode={ui.viewMode} field5g={field5g} field24g={field24g}
+              pins={resolvedPins} heatBand={ui.heatBand} viewMode={effectiveViewMode} field5g={field5g} field24g={field24g}
               presenceByRoom={presenceByRoom} activeSurveys={activeSurveys} capturingAt={surveyUi.capturingAt} savedNotice={ui.savedNotice}
-              footer={ui.viewMode === "browse" ? <FloorplanLegend /> : undefined}
+              footer={effectiveViewMode === "browse" ? <FloorplanLegend /> : undefined}
               onPinsChange={(next) => setPinState((prev) => ({ ...prev, local: next }))} onPinsCommit={persistPins}
               onCapturePoint={(pt) => void handleCapturePoint(pt)} onRemoveSurvey={(id, e) => void handleRemoveSurvey(id, e)}
             />
             <div className="space-y-4 lg:col-span-5">
               <FloorplanCoverageMatrix roomCoverage={roomCoverage} calMode={activeCalSummary.mode} calBadgeText={calBadgeText} apNodes={snap.apNodes} />
               <FloorplanPresencePanel sensors={presence.sensors} nowSec={presence.nowSec} />
-              <section className="ui-panel overflow-hidden">
-                <div className="flex items-center justify-between gap-2 px-4 py-3 ui-hairline-b">
-                  <h3 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-                    {tr("弱信号设备")}{" "}<span className="whitespace-nowrap">(&lt;-65 dBm)</span>
-                  </h3>
-                  <span className="shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-warn)]">
-                    {tr("{0} 台", weakClients.length)}
-                  </span>
-                </div>
-                <FloorplanWeakClientsList weakClients={weakClients} onSelectClient={onSelectClient} />
-              </section>
+              {caps.radioPerClientRssi && (
+                <section className="ui-panel overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 px-4 py-3 ui-hairline-b">
+                    <h3 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+                      {tr("弱信号设备")}{" "}<span className="whitespace-nowrap">(&lt;-65 dBm)</span>
+                    </h3>
+                    <span className="shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-warn)]">
+                      {tr("{0} 台", weakClients.length)}
+                    </span>
+                  </div>
+                  <FloorplanWeakClientsList weakClients={weakClients} onSelectClient={onSelectClient} />
+                </section>
+              )}
             </div>
           </div>
         </div>

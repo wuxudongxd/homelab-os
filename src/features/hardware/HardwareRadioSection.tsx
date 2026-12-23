@@ -7,6 +7,11 @@ import {
 } from "../../components/v5/KubaiIcons";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import {
+  isFnosMode,
+  resolveCapabilities,
+  txPowerModeLabel,
+} from "../../engine/capabilities";
+import {
   fetchLiveRadios,
   type LiveRadioHistoryPoint,
   type LiveRadioStat,
@@ -39,7 +44,18 @@ function signalBadgeClass(dbm: number | null): string {
   return "text-[var(--u5-ink-3)]";
 }
 
-function bandChannelSummary(radio: LiveRadioStat | undefined, fallbackCount: number) {
+function formatTxPower(radio: LiveRadioStat): string {
+  if (typeof radio.txPowerDbm === "number" && radio.txPowerDbm > 0) {
+    return `${radio.txPowerDbm} dBm`;
+  }
+  return txPowerModeLabel(radio.txPowerMode) || "—";
+}
+
+function bandChannelSummary(
+  radio: LiveRadioStat | undefined,
+  fallbackCount: number,
+  canNeighborScan: boolean,
+) {
   if (!radio) {
     return {
       statusLabel: "—",
@@ -48,7 +64,8 @@ function bandChannelSummary(radio: LiveRadioStat | undefined, fallbackCount: num
       subText: tr("{0} 台在线", fallbackCount),
     };
   }
-  const crowded = radio.coChannelExternal >= 3 || radio.strongNeighbors >= 6;
+  const scanOk = canNeighborScan && radio.scanAvailable !== false;
+  const crowded = scanOk && (radio.coChannelExternal >= 3 || radio.strongNeighbors >= 6);
   const highNoise = typeof radio.noiseFloorDbm === "number" && radio.noiseFloorDbm < 0 && radio.noiseFloorDbm >= -82;
   const busy = crowded || highNoise;
   const noisePart =
@@ -57,7 +74,13 @@ function bandChannelSummary(radio: LiveRadioStat | undefined, fallbackCount: num
       : tr("底噪 —");
   const widthPart = radio.widthMhz ? `${radio.widthMhz} MHz` : fmtFreqGhz(radio.freqGhz);
   return {
-    statusLabel: busy ? tr("偏忙") : tr("洁净"),
+    statusLabel: !scanOk
+      ? highNoise
+        ? tr("底噪偏高")
+        : tr("运行中")
+      : busy
+        ? tr("偏忙")
+        : tr("洁净"),
     statusTone: busy ? "text-[var(--u5-warn)]" : "text-[var(--u5-ok)]",
     channelTag: `CH ${radio.channel}`,
     subText: `${noisePart} / ${widthPart}`,
@@ -71,6 +94,7 @@ function RadioClientsList({
   onFilterChange,
   count5g,
   sigWeak,
+  hasClientRssi,
   compact,
   onSelectClient,
 }: {
@@ -80,9 +104,25 @@ function RadioClientsList({
   onFilterChange: (next: "all" | "5g" | "2.4g" | "iot" | "weak") => void;
   count5g: number;
   sigWeak: number;
+  hasClientRssi: boolean;
   compact: boolean;
   onSelectClient: (id: string) => void;
 }) {
+  const effectiveFilter = !hasClientRssi && wifiClientFilter === "weak" ? "all" : wifiClientFilter;
+  const compactOptions: Array<{ id: "all" | "5g" | "2.4g" | "iot" | "weak"; label: string }> = [
+    { id: "all", label: tr("全部") },
+    { id: "5g", label: "5G" },
+    { id: "2.4g", label: "2.4G" },
+    { id: "iot", label: "IoT" },
+    ...(hasClientRssi ? [{ id: "weak" as const, label: tr("弱信号") }] : []),
+  ];
+  const desktopOptions: Array<{ id: "all" | "5g" | "2.4g" | "iot" | "weak"; label: string }> = [
+    { id: "all", label: tr("全部 {0}", wifiOnline.length) },
+    { id: "5g", label: `5G ${count5g}` },
+    { id: "2.4g", label: `2.4G ${wifiOnline.filter((c) => c.band === "2.4g").length}` },
+    { id: "iot", label: `IoT ${wifiOnline.filter((c) => c.band === "iot").length}` },
+    ...(hasClientRssi ? [{ id: "weak" as const, label: tr("弱信号 {0}", sigWeak) }] : []),
+  ];
   return (
     <section className="u5-m-card lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:pt-5 lg:!shadow-none">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 px-4 pt-4 lg:px-0 lg:pt-0">
@@ -94,29 +134,17 @@ function RadioClientsList({
           <div className="w-full">
             <OutlineSeg
               ariaLabel={tr("无线终端频段筛选")}
-              value={wifiClientFilter}
+              value={effectiveFilter}
               onChange={onFilterChange}
-              options={[
-                { id: "all", label: tr("全部") },
-                { id: "5g", label: "5G" },
-                { id: "2.4g", label: "2.4G" },
-                { id: "iot", label: "IoT" },
-                { id: "weak", label: tr("弱信号") },
-              ]}
+              options={compactOptions}
             />
           </div>
         ) : (
           <div>
             <CapsuleSeg
-              value={wifiClientFilter}
+              value={effectiveFilter}
               onChange={onFilterChange}
-              options={[
-                { id: "all", label: tr("全部 {0}", wifiOnline.length) },
-                { id: "5g", label: `5G ${count5g}` },
-                { id: "2.4g", label: `2.4G ${wifiOnline.filter((c) => c.band === "2.4g").length}` },
-                { id: "iot", label: `IoT ${wifiOnline.filter((c) => c.band === "iot").length}` },
-                { id: "weak", label: tr("弱信号 {0}", sigWeak) },
-              ]}
+              options={desktopOptions}
             />
           </div>
         )}
@@ -254,11 +282,13 @@ function RadioClientsList({
 function RadioAirtimeTable({
   radios,
   radioLoading,
+  canNeighborScan,
   compact,
   onRescan,
 }: {
   radios: LiveRadioStat[];
   radioLoading: boolean;
+  canNeighborScan: boolean;
   compact: boolean;
   onRescan: () => void;
 }) {
@@ -268,7 +298,15 @@ function RadioAirtimeTable({
         <span className="u5-sec-title">{tr("AP 射频与干扰")}</span>
         <button type="button" onClick={onRescan} disabled={radioLoading} className="u5-btn u5-btn-secondary">
           <RefreshCw size={13} className={radioLoading ? "animate-spin" : ""} />
-          <span>{radioLoading ? tr("扫描中…") : tr("重新扫描")}</span>
+          <span>
+            {canNeighborScan
+              ? radioLoading
+                ? tr("扫描中…")
+                : tr("重新扫描")
+              : radioLoading
+                ? tr("刷新中…")
+                : tr("刷新")}
+          </span>
         </button>
       </div>
 
@@ -280,7 +318,8 @@ function RadioAirtimeTable({
             </div>
           ) : (
             radios.map((r) => {
-              const crowded = r.coChannelExternal >= 3 || r.strongNeighbors >= 6;
+              const scanOk = canNeighborScan && r.scanAvailable !== false;
+              const crowded = scanOk && (r.coChannelExternal >= 3 || r.strongNeighbors >= 6);
               return (
                 <details key={r.iface} className="group">
                   <summary className="flex cursor-pointer list-none flex-col gap-1 py-3">
@@ -296,7 +335,7 @@ function RadioAirtimeTable({
                             : "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
                         }`}
                       >
-                        {crowded ? tr("信道拥挤") : tr("洁净良好")}
+                        {!scanOk ? tr("在线") : crowded ? tr("信道拥挤") : tr("洁净良好")}
                       </span>
                     </div>
                     <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
@@ -308,10 +347,14 @@ function RadioAirtimeTable({
                     </div>
                   </summary>
                   <div className="u5-mono mb-3 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-[var(--u5-r-panel)] bg-[var(--u5-subtle)]/70 px-3 py-2.5 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-                    <span>{tr("功率 {0}", r.txPowerDbm ? `${r.txPowerDbm} dBm` : "—")}</span>
+                    <span>{tr("功率 {0}", formatTxPower(r))}</span>
                     <span>{tr("底噪 {0}", r.noiseFloorDbm ? `${r.noiseFloorDbm} dBm` : "—")}</span>
                     <span>{tr("峰值 {0}", r.maxRateMbps ? `${Math.round(r.maxRateMbps)} Mbps` : "—")}</span>
-                    <span>{tr("邻居 {0} 个{1}", r.coChannelExternal, r.strongestDbm < 0 ? ` (${r.strongestDbm} dBm)` : "")}</span>
+                    <span>
+                      {scanOk
+                        ? tr("邻居 {0} 个{1}", r.coChannelExternal, r.strongestDbm < 0 ? ` (${r.strongestDbm} dBm)` : "")
+                        : tr("同频邻居 —")}
+                    </span>
                   </div>
                 </details>
               );
@@ -352,7 +395,8 @@ function RadioAirtimeTable({
                 </tr>
               ) : (
                 radios.map((r) => {
-                  const crowded = r.coChannelExternal >= 3 || r.strongNeighbors >= 6;
+                  const scanOk = canNeighborScan && r.scanAvailable !== false;
+                  const crowded = scanOk && (r.coChannelExternal >= 3 || r.strongNeighbors >= 6);
                   return (
                     <tr key={r.iface}>
                       <td>
@@ -366,13 +410,15 @@ function RadioAirtimeTable({
                         CH {r.channel} / {r.widthMhz ? `${r.widthMhz} MHz` : fmtFreqGhz(r.freqGhz)}
                         <span className="ml-1.5 text-[length:var(--u5-fs-xs)] font-normal text-[var(--u5-ink-3)]">{fmtFreqGhz(r.freqGhz)}</span>
                       </td>
-                      <td className="u5-mono whitespace-nowrap">{r.txPowerDbm ? `${r.txPowerDbm} dBm` : "—"}</td>
+                      <td className="u5-mono whitespace-nowrap">{formatTxPower(r)}</td>
                       <td className="u5-mono whitespace-nowrap">{r.noiseFloorDbm ? `${r.noiseFloorDbm} dBm` : "—"}</td>
                       <td className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)]">
                         {r.maxRateMbps ? `${Math.round(r.maxRateMbps).toLocaleString()} Mbps` : "—"}
                       </td>
-                      <td className={`u5-mono whitespace-nowrap ${r.coChannelExternal >= 3 ? "text-[var(--u5-warn)]" : ""}`}>
-                        {tr("{0} 个{1}", r.coChannelExternal, r.strongestDbm < 0 ? ` (${r.strongestDbm} dBm)` : "")}
+                      <td className={`u5-mono whitespace-nowrap ${scanOk && r.coChannelExternal >= 3 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ink-3)]"}`}>
+                        {scanOk
+                          ? tr("{0} 个{1}", r.coChannelExternal, r.strongestDbm < 0 ? ` (${r.strongestDbm} dBm)` : "")
+                          : "—"}
                       </td>
                       <td className="text-right">
                         <span
@@ -382,7 +428,7 @@ function RadioAirtimeTable({
                               : "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
                           }`}
                         >
-                          {crowded ? tr("信道拥挤") : tr("洁净良好")}
+                          {!scanOk ? tr("在线") : crowded ? tr("信道拥挤") : tr("洁净良好")}
                         </span>
                       </td>
                     </tr>
@@ -397,227 +443,99 @@ function RadioAirtimeTable({
   );
 }
 
-export function HardwareRadioSection({
-  snap,
-  compact,
+function RadioHealthOrBandPanel({
+  hasClientRssi,
+  radios,
+  wifiOnline,
+  count5g,
+  count24gOnly,
+  countIot,
+  bandDenominator,
+  mloEnabled,
+  crowdedCount,
+  sigGreat,
+  sigGood,
+  sigFair,
+  sigPoor,
+  sigWeak,
+  sigSampled,
+  sigDenominator,
+  weakClients,
   onSelectClient,
 }: {
-  snap: NetworkSnapshot;
-  compact: boolean;
+  hasClientRssi: boolean;
+  radios: LiveRadioStat[];
+  wifiOnline: ClientDevice[];
+  count5g: number;
+  count24gOnly: number;
+  countIot: number;
+  bandDenominator: number;
+  mloEnabled: boolean;
+  crowdedCount: number;
+  sigGreat: number;
+  sigGood: number;
+  sigFair: number;
+  sigPoor: number;
+  sigWeak: number;
+  sigSampled: number;
+  sigDenominator: number;
+  weakClients: ClientDevice[];
   onSelectClient: (id: string) => void;
 }) {
-  const [radios, setRadios] = useState<LiveRadioStat[]>([]);
-  const [radioHistory, setRadioHistory] = useState<LiveRadioHistoryPoint[]>([]);
-  const [radioLoading, setRadioLoading] = useState(false);
-  const [radioBand, setRadioBand] = useState<"5g" | "2.4g">("5g");
-  const [wifiClientFilter, setWifiClientFilter] = useState<"all" | "5g" | "2.4g" | "iot" | "weak">("all");
-  const radioSeq = useRef(0);
-  useDeferPageUpdate(radioLoading);
-
-  const loadRadios = useCallback(async (force = false) => {
-    const seq = ++radioSeq.current;
-    setRadioLoading(true);
-    let timedOut = false;
-    const guard = window.setTimeout(() => {
-      timedOut = true;
-      if (seq === radioSeq.current) setRadioLoading(false);
-    }, 6000);
-    try {
-      const res = await fetchLiveRadios(force);
-      if (!timedOut && seq === radioSeq.current && res?.ok) {
-        setRadios(res.radios ?? []);
-        setRadioHistory(Array.isArray(res.history) ? res.history : []);
-      }
-    } finally {
-      window.clearTimeout(guard);
-      if (seq === radioSeq.current) setRadioLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadRadios(false);
-    return () => {
-      radioSeq.current += 1;
-    };
-  }, [loadRadios]);
-
-  const wifiOnline = useMemo(
-    () =>
-      snap.clients
-        .filter((c) => c.online && c.band !== "wired")
-        .sort((a, b) => {
-          const sa = typeof a.signalDbm === "number" && a.signalDbm < 0 ? a.signalDbm : Number.POSITIVE_INFINITY;
-          const sb = typeof b.signalDbm === "number" && b.signalDbm < 0 ? b.signalDbm : Number.POSITIVE_INFINITY;
-          return sa - sb;
-        }),
-    [snap.clients],
-  );
-  const weakClients = useMemo(() => wifiOnline.filter((c) => isWeakWifiRssi(c.signalDbm)), [wifiOnline]);
-  const count5g = wifiOnline.filter((c) => c.band === "5g").length;
-  const count24g = wifiOnline.filter((c) => c.band === "2.4g" || c.band === "iot").length;
-  const crowdedCount = radios.filter((r) => r.coChannelExternal >= 3 || r.strongNeighbors >= 6).length;
-
-  const r5g = radios.find((r) => r.band === "5 GHz");
-  const r24g = radios.find((r) => r.band === "2.4 GHz");
-  const band5g = bandChannelSummary(r5g, count5g);
-  const band24g = bandChannelSummary(r24g, count24g);
-
-  const histLabels =
-    radioHistory.length >= 3
-      ? [
-          radioHistory[0]?.label || "-24h",
-          radioHistory[Math.floor(radioHistory.length / 2)]?.label || "-12h",
-          tr("现在"),
-        ]
-      : ["-24h", "-12h", tr("现在")];
-  const snrSeries = radioHistory.map((h) => (radioBand === "5g" ? h.avgSnr5g : h.avgSnr24g));
-  const nbrSeries = radioHistory.map((h) => (radioBand === "5g" ? h.coChan5g : h.coChan24g));
-  const latestNbr = nbrSeries[nbrSeries.length - 1];
-
-  const sigGreat = wifiOnline.filter((c) => classifyWifiRssi(c.signalDbm) === "excellent").length;
-  const sigGood = wifiOnline.filter((c) => classifyWifiRssi(c.signalDbm) === "good").length;
-  const sigFair = wifiOnline.filter((c) => classifyWifiRssi(c.signalDbm) === "fair").length;
-  const sigPoor = wifiOnline.filter((c) => classifyWifiRssi(c.signalDbm) === "poor").length;
-  const sigWeak = weakClients.length;
-  const sigSampled = sigGreat + sigGood + sigWeak;
-  const sigDenominator = Math.max(1, sigSampled);
-
-  const filteredWifiClients = wifiOnline.filter((c) => {
-    if (wifiClientFilter === "5g") return c.band === "5g";
-    if (wifiClientFilter === "2.4g") return c.band === "2.4g";
-    if (wifiClientFilter === "iot") return c.band === "iot";
-    if (wifiClientFilter === "weak") return isWeakWifiRssi(c.signalDbm);
-    return true;
-  });
-
-  const bandCards = [
-    { key: "5g", title: tr("5 GHz 信道"), info: band5g, padCls: "lg:pr-5" },
-    { key: "24g", title: tr("2.4 GHz 信道"), info: band24g, padCls: "lg:px-5" },
-  ] as const;
-
   return (
-    <>
-      <section className="u5-m-card grid grid-cols-2 gap-x-4 gap-y-3.5 p-4 lg:grid-cols-4 lg:gap-0 lg:divide-x lg:divide-[var(--u5-hairline)] lg:!rounded-none lg:!border-0 lg:!border-b lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-5 lg:pt-0 lg:!shadow-none">
-        {bandCards.map(({ key, title, info, padCls }) => (
-          <div key={key} className={`min-w-0 ${padCls}`}>
-            <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{title}</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className={`text-[length:var(--u5-fs-lg)] font-semibold leading-tight ${info.statusTone}`}>
-                {info.statusLabel}
+    <section className="u5-m-card flex flex-col gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
+      {!hasClientRssi ? (
+        <>
+          <div className="flex items-center justify-between">
+            <span className="u5-sec-title">{tr("频段分布")}</span>
+            <span className="u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink-2)]">
+              {tr("{0} 台在线", wifiOnline.length)}
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-1.5 py-1">
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--u5-subtle)]">
+              <div style={{ width: `${(count5g / bandDenominator) * 100}%` }} className="bg-[var(--u5-blue)]" />
+              <div style={{ width: `${(count24gOnly / bandDenominator) * 100}%` }} className="bg-[var(--u5-ok)]" />
+              <div style={{ width: `${(countIot / bandDenominator) * 100}%` }} className="bg-[var(--u5-warn)]" />
+            </div>
+            <div className="u5-mono flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[var(--u5-blue)]" />
+                {`5G ${count5g}`}
               </span>
-              {info.channelTag && (
-                <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{info.channelTag}</span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[var(--u5-ok)]" />
+                {`2.4G ${count24gOnly}`}
+              </span>
+              {countIot > 0 && (
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[var(--u5-warn)]" />
+                  {`IoT ${countIot}`}
+                </span>
               )}
             </div>
-            <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]" title={info.subText}>
-              {info.subText}
+          </div>
+
+          <div className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-2.5 text-[length:var(--u5-fs-sm)]">
+            {radios.map((r) => (
+              <div key={r.iface} className="flex items-center justify-between gap-2 py-0.5">
+                <span className="truncate font-medium text-[var(--u5-ink)]">
+                  {r.ssid || r.band}
+                </span>
+                <span className="u5-mono shrink-0 text-[var(--u5-ink-2)]">
+                  {`CH ${r.channel} / ${r.widthMhz ? `${r.widthMhz}M` : fmtFreqGhz(r.freqGhz)} / ${formatTxPower(r)}`}
+                </span>
+              </div>
+            ))}
+            <div className="flex items-center justify-between gap-2 pt-1 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+              <span>{tr("多链路聚合 (MLO)")}</span>
+              <span className="u5-mono">{mloEnabled ? tr("已启用") : tr("未启用")}</span>
             </div>
           </div>
-        ))}
-
-        <div className="min-w-0 border-t border-[var(--u5-hairline)] pt-3 lg:border-t-0 lg:px-5 lg:pt-0">
-          <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("5G 峰值速率")}</div>
-          <div className="u5-mono mt-1 flex items-baseline gap-1">
-            <span className="text-[length:var(--u5-fs-lg)] font-semibold leading-tight text-[var(--u5-ink)]">
-              {r5g?.maxRateMbps ? Math.round(r5g.maxRateMbps).toLocaleString() : "—"}
-            </span>
-            <span className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">Mbps</span>
-          </div>
-          <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("{0} 台 5G 终端", count5g)}</div>
-        </div>
-
-        <div className="min-w-0 border-t border-[var(--u5-hairline)] pt-3 lg:border-t-0 lg:pl-5 lg:pt-0">
-          <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("弱信号终端")}</div>
-          <div className="u5-mono mt-1 flex items-baseline gap-1.5">
-            <span className={`text-[length:var(--u5-fs-lg)] font-semibold leading-tight ${sigWeak > 0 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ok)]"}`}>
-              {tr("{0} 台", sigWeak)}
-            </span>
-          </div>
-          <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-            {tr("已采 RSSI {0} / 在线 {1} 台", sigSampled, wifiOnline.length)}
-          </div>
-        </div>
-      </section>
-
-      <RadioAirtimeTable
-        radios={radios}
-        radioLoading={radioLoading}
-        compact={compact}
-        onRescan={() => void loadRadios(true)}
-      />
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-6">
-        <div className="flex flex-col gap-6 lg:col-span-2">
-          <section className="u5-m-card p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="u5-sec-title">{tr("频谱与信道")}</span>
-              </div>
-              {compact ? (
-                <div className="w-[164px]">
-                  <OutlineSeg
-                    ariaLabel={tr("频谱频段切换")}
-                    value={radioBand}
-                    onChange={setRadioBand}
-                    options={[
-                      { id: "5g", label: "5 GHz" },
-                      { id: "2.4g", label: "2.4 GHz" },
-                    ]}
-                  />
-                </div>
-              ) : (
-                <CapsuleSeg
-                  value={radioBand}
-                  onChange={setRadioBand}
-                  options={[
-                    { id: "5g", label: "5 GHz" },
-                    { id: "2.4g", label: "2.4 GHz" },
-                  ]}
-                />
-              )}
-            </div>
-            <GaussianSpectrumSvg band={radioBand} radios={radios} compact={compact} />
-          </section>
-
-          {radioHistory.length >= 2 && (
-            <section className="u5-m-card grid grid-cols-1 gap-5 p-4 md:grid-cols-2 lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-0 lg:pt-5 lg:!shadow-none">
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-[length:var(--u5-fs-sm)]">
-                  <span className="font-semibold text-[var(--u5-ink)]">
-                    {tr("24h {0} 平均信噪比 (SNR)", radioBand === "5g" ? "5 GHz" : "2.4 GHz")}
-                  </span>
-                  <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ok)]">
-                    {tr("当前 {0}", typeof snrSeries[snrSeries.length - 1] === "number" && Number.isFinite(snrSeries[snrSeries.length - 1])
-                      ? `${snrSeries[snrSeries.length - 1]} dB`
-                      : "—")}
-                  </span>
-                </div>
-                <DualAreaChart downSeries={snrSeries} xLabels={histLabels} unit="dB" height={112} />
-              </div>
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-[length:var(--u5-fs-sm)]">
-                  <span className="font-semibold text-[var(--u5-ink)]">
-                    {tr("24h {0} 同频邻居干扰数", radioBand === "5g" ? "5 GHz" : "2.4 GHz")}
-                  </span>
-                  <span
-                    className={`u5-mono text-[length:var(--u5-fs-sm)] font-medium ${
-                      typeof latestNbr !== "number" || !Number.isFinite(latestNbr)
-                        ? "text-[var(--u5-ink-3)]"
-                        : latestNbr > 0
-                          ? "text-[var(--u5-warn)]"
-                          : "text-[var(--u5-ok)]"
-                    }`}
-                  >
-                    {tr("当前 {0}", typeof latestNbr === "number" && Number.isFinite(latestNbr) ? tr("{0} 个", latestNbr) : "—")}
-                  </span>
-                </div>
-                <RadioInterferenceBarChart values={nbrSeries} xLabels={histLabels} height={112} />
-              </div>
-            </section>
-          )}
-        </div>
-
-        <section className="u5-m-card flex flex-col gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
+        </>
+      ) : (
+        <>
           <div className="flex items-center justify-between">
             <span className="u5-sec-title">{tr("无线健康诊断")}</span>
             <span className={`u5-mono text-[length:var(--u5-fs-sm)] font-semibold ${crowdedCount === 0 && sigWeak === 0 ? "text-[var(--u5-ok)]" : "text-[var(--u5-warn)]"}`}>
@@ -669,7 +587,9 @@ export function HardwareRadioSection({
                 </span>
               </div>
               {weakClients.length === 0 ? (
-                <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("全部优于 -65 dBm")}</div>
+                <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+                  {sigSampled > 0 ? tr("全部优于 -65 dBm") : tr("暂无 RSSI 采样")}
+                </div>
               ) : (
                 <div className="flex flex-col gap-1">
                   {weakClients.slice(0, 6).map((c) => (
@@ -694,7 +614,295 @@ export function HardwareRadioSection({
               )}
             </div>
           </div>
-        </section>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function HardwareRadioSection({
+  snap,
+  compact,
+  onSelectClient,
+}: {
+  snap: NetworkSnapshot;
+  compact: boolean;
+  onSelectClient: (id: string) => void;
+}) {
+  const [radios, setRadios] = useState<LiveRadioStat[]>([]);
+  const [radioHistory, setRadioHistory] = useState<LiveRadioHistoryPoint[]>([]);
+  const [radioLoading, setRadioLoading] = useState(false);
+  const [radioBand, setRadioBand] = useState<"5g" | "2.4g">("5g");
+  const [wifiClientFilter, setWifiClientFilter] = useState<"all" | "5g" | "2.4g" | "iot" | "weak">("all");
+  const radioSeq = useRef(0);
+  useDeferPageUpdate(radioLoading);
+
+  const loadRadios = useCallback(async (force = false) => {
+    const seq = ++radioSeq.current;
+    setRadioLoading(true);
+    let timedOut = false;
+    const guard = window.setTimeout(() => {
+      timedOut = true;
+      if (seq === radioSeq.current) setRadioLoading(false);
+    }, 6000);
+    try {
+      const res = await fetchLiveRadios(force);
+      if (!timedOut && seq === radioSeq.current && res?.ok) {
+        setRadios(res.radios ?? []);
+        setRadioHistory(Array.isArray(res.history) ? res.history : []);
+      }
+    } finally {
+      window.clearTimeout(guard);
+      if (seq === radioSeq.current) setRadioLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRadios(false);
+    return () => {
+      radioSeq.current += 1;
+    };
+  }, [loadRadios]);
+
+  const caps = resolveCapabilities(snap);
+  const canNeighborScan = caps.radioNeighborScan;
+  const hasClientRssi = caps.radioPerClientRssi;
+  const fnosMode = isFnosMode(caps);
+
+  const wifiOnline = useMemo(
+    () =>
+      snap.clients
+        .filter((c) => c.online && c.band !== "wired")
+        .sort((a, b) => {
+          const sa = typeof a.signalDbm === "number" && a.signalDbm < 0 ? a.signalDbm : Number.POSITIVE_INFINITY;
+          const sb = typeof b.signalDbm === "number" && b.signalDbm < 0 ? b.signalDbm : Number.POSITIVE_INFINITY;
+          return sa - sb;
+        }),
+    [snap.clients],
+  );
+  const weakClients = useMemo(() => wifiOnline.filter((c) => isWeakWifiRssi(c.signalDbm)), [wifiOnline]);
+  const count5g = wifiOnline.filter((c) => c.band === "5g").length;
+  const count24gOnly = wifiOnline.filter((c) => c.band === "2.4g").length;
+  const countIot = wifiOnline.filter((c) => c.band === "iot").length;
+  const count24g = count24gOnly + countIot;
+  const crowdedCount = radios.filter(
+    (r) => canNeighborScan && r.scanAvailable !== false && (r.coChannelExternal >= 3 || r.strongNeighbors >= 6),
+  ).length;
+
+  const r5g = radios.find((r) => r.band === "5 GHz");
+  const r24g = radios.find((r) => r.band === "2.4 GHz");
+  const band5g = bandChannelSummary(r5g, count5g, canNeighborScan);
+  const band24g = bandChannelSummary(r24g, count24g, canNeighborScan);
+
+  const histLabels =
+    radioHistory.length >= 3
+      ? [
+          radioHistory[0]?.label || "-24h",
+          radioHistory[Math.floor(radioHistory.length / 2)]?.label || "-12h",
+          tr("现在"),
+        ]
+      : ["-24h", "-12h", tr("现在")];
+  const snrSeries = radioHistory.map((h) => (radioBand === "5g" ? h.avgSnr5g : h.avgSnr24g));
+  const nbrSeries = radioHistory.map((h) => (radioBand === "5g" ? h.coChan5g : h.coChan24g));
+  const latestNbr = nbrSeries[nbrSeries.length - 1];
+  const showHistoryCharts = (canNeighborScan || hasClientRssi) && radioHistory.length >= 2;
+  const primaryPowerMode = txPowerModeLabel(r5g?.txPowerMode ?? r24g?.txPowerMode) || "—";
+  const mloEnabled = Boolean(r5g?.mloEnabled || r24g?.mloEnabled || snap.gatewayRouter?.mloEnabled);
+  const showTotalClientsCard = !r5g?.maxRateMbps && (!hasClientRssi || fnosMode);
+
+  const sigGreat = wifiOnline.filter((c) => classifyWifiRssi(c.signalDbm) === "excellent").length;
+  const sigGood = wifiOnline.filter((c) => classifyWifiRssi(c.signalDbm) === "good").length;
+  const sigFair = wifiOnline.filter((c) => classifyWifiRssi(c.signalDbm) === "fair").length;
+  const sigPoor = wifiOnline.filter((c) => classifyWifiRssi(c.signalDbm) === "poor").length;
+  const sigWeak = weakClients.length;
+  const sigSampled = sigGreat + sigGood + sigWeak;
+  const sigDenominator = Math.max(1, sigSampled);
+  const bandDenominator = Math.max(1, wifiOnline.length);
+
+  const filteredWifiClients = wifiOnline.filter((c) => {
+    if (wifiClientFilter === "5g") return c.band === "5g";
+    if (wifiClientFilter === "2.4g") return c.band === "2.4g";
+    if (wifiClientFilter === "iot") return c.band === "iot";
+    if (wifiClientFilter === "weak" && hasClientRssi) return isWeakWifiRssi(c.signalDbm);
+    return true;
+  });
+
+  const bandCards = [
+    { key: "5g", title: tr("5 GHz 信道"), info: band5g, padCls: "lg:pr-5" },
+    { key: "24g", title: tr("2.4 GHz 信道"), info: band24g, padCls: "lg:px-5" },
+  ] as const;
+
+  return (
+    <>
+      <section className="u5-m-card grid grid-cols-2 gap-x-4 gap-y-3.5 p-4 lg:grid-cols-4 lg:gap-0 lg:divide-x lg:divide-[var(--u5-hairline)] lg:!rounded-none lg:!border-0 lg:!border-b lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-5 lg:pt-0 lg:!shadow-none">
+        {bandCards.map(({ key, title, info, padCls }) => (
+          <div key={key} className={`min-w-0 ${padCls}`}>
+            <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{title}</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className={`text-[length:var(--u5-fs-lg)] font-semibold leading-tight ${info.statusTone}`}>
+                {info.statusLabel}
+              </span>
+              {info.channelTag && (
+                <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{info.channelTag}</span>
+              )}
+            </div>
+            <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]" title={info.subText}>
+              {info.subText}
+            </div>
+          </div>
+        ))}
+
+        {showTotalClientsCard ? (
+          <div className="min-w-0 border-t border-[var(--u5-hairline)] pt-3 lg:border-t-0 lg:px-5 lg:pt-0">
+            <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("无线总终端")}</div>
+            <div className="u5-mono mt-1 flex items-baseline gap-1">
+              <span className="text-[length:var(--u5-fs-lg)] font-semibold leading-tight text-[var(--u5-ink)]">
+                {tr("{0} 台", wifiOnline.length)}
+              </span>
+            </div>
+            <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+              {`5G ${count5g} / 2.4G ${count24g}`}
+            </div>
+          </div>
+        ) : (
+          <div className="min-w-0 border-t border-[var(--u5-hairline)] pt-3 lg:border-t-0 lg:px-5 lg:pt-0">
+            <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("5G 峰值速率")}</div>
+            <div className="u5-mono mt-1 flex items-baseline gap-1">
+              <span className="text-[length:var(--u5-fs-lg)] font-semibold leading-tight text-[var(--u5-ink)]">
+                {r5g?.maxRateMbps ? Math.round(r5g.maxRateMbps).toLocaleString() : "—"}
+              </span>
+              <span className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">Mbps</span>
+            </div>
+            <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("{0} 台 5G 终端", count5g)}</div>
+          </div>
+        )}
+
+        {!hasClientRssi ? (
+          <div className="min-w-0 border-t border-[var(--u5-hairline)] pt-3 lg:border-t-0 lg:pl-5 lg:pt-0">
+            <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("功率与 MLO")}</div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-[length:var(--u5-fs-lg)] font-semibold leading-tight text-[var(--u5-ink)]">
+                {primaryPowerMode}
+              </span>
+            </div>
+            <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+              {mloEnabled ? tr("MLO 已启用") : tr("MLO 未启用")}
+            </div>
+          </div>
+        ) : (
+          <div className="min-w-0 border-t border-[var(--u5-hairline)] pt-3 lg:border-t-0 lg:pl-5 lg:pt-0">
+            <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("弱信号终端")}</div>
+            <div className="u5-mono mt-1 flex items-baseline gap-1.5">
+              <span className={`text-[length:var(--u5-fs-lg)] font-semibold leading-tight ${sigWeak > 0 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ok)]"}`}>
+                {tr("{0} 台", sigWeak)}
+              </span>
+            </div>
+            <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+              {tr("已采 RSSI {0} / 在线 {1} 台", sigSampled, wifiOnline.length)}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <RadioAirtimeTable
+        radios={radios}
+        radioLoading={radioLoading}
+        canNeighborScan={canNeighborScan}
+        compact={compact}
+        onRescan={() => void loadRadios(canNeighborScan)}
+      />
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-6">
+        <div className="flex flex-col gap-6 lg:col-span-2">
+          <section className="u5-m-card p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="u5-sec-title">{tr("频谱与信道")}</span>
+              </div>
+              {compact ? (
+                <div className="w-[164px]">
+                  <OutlineSeg
+                    ariaLabel={tr("频谱频段切换")}
+                    value={radioBand}
+                    onChange={setRadioBand}
+                    options={[
+                      { id: "5g", label: "5 GHz" },
+                      { id: "2.4g", label: "2.4 GHz" },
+                    ]}
+                  />
+                </div>
+              ) : (
+                <CapsuleSeg
+                  value={radioBand}
+                  onChange={setRadioBand}
+                  options={[
+                    { id: "5g", label: "5 GHz" },
+                    { id: "2.4g", label: "2.4 GHz" },
+                  ]}
+                />
+              )}
+            </div>
+            <GaussianSpectrumSvg band={radioBand} radios={radios} compact={compact} />
+          </section>
+
+          {showHistoryCharts && (
+            <section className="u5-m-card grid grid-cols-1 gap-5 p-4 md:grid-cols-2 lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-0 lg:pt-5 lg:!shadow-none">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-[length:var(--u5-fs-sm)]">
+                  <span className="font-semibold text-[var(--u5-ink)]">
+                    {tr("24h {0} 平均信噪比 (SNR)", radioBand === "5g" ? "5 GHz" : "2.4 GHz")}
+                  </span>
+                  <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ok)]">
+                    {tr("当前 {0}", typeof snrSeries[snrSeries.length - 1] === "number" && Number.isFinite(snrSeries[snrSeries.length - 1])
+                      ? `${snrSeries[snrSeries.length - 1]} dB`
+                      : "—")}
+                  </span>
+                </div>
+                <DualAreaChart downSeries={snrSeries} xLabels={histLabels} unit="dB" height={112} />
+              </div>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-[length:var(--u5-fs-sm)]">
+                  <span className="font-semibold text-[var(--u5-ink)]">
+                    {tr("24h {0} 同频邻居干扰数", radioBand === "5g" ? "5 GHz" : "2.4 GHz")}
+                  </span>
+                  <span
+                    className={`u5-mono text-[length:var(--u5-fs-sm)] font-medium ${
+                      typeof latestNbr !== "number" || !Number.isFinite(latestNbr)
+                        ? "text-[var(--u5-ink-3)]"
+                        : latestNbr > 0
+                          ? "text-[var(--u5-warn)]"
+                          : "text-[var(--u5-ok)]"
+                    }`}
+                  >
+                    {tr("当前 {0}", typeof latestNbr === "number" && Number.isFinite(latestNbr) ? tr("{0} 个", latestNbr) : "—")}
+                  </span>
+                </div>
+                <RadioInterferenceBarChart values={nbrSeries} xLabels={histLabels} height={112} />
+              </div>
+            </section>
+          )}
+        </div>
+
+        <RadioHealthOrBandPanel
+          hasClientRssi={hasClientRssi}
+          radios={radios}
+          wifiOnline={wifiOnline}
+          count5g={count5g}
+          count24gOnly={count24gOnly}
+          countIot={countIot}
+          bandDenominator={bandDenominator}
+          mloEnabled={mloEnabled}
+          crowdedCount={crowdedCount}
+          sigGreat={sigGreat}
+          sigGood={sigGood}
+          sigFair={sigFair}
+          sigPoor={sigPoor}
+          sigWeak={sigWeak}
+          sigSampled={sigSampled}
+          sigDenominator={sigDenominator}
+          weakClients={weakClients}
+          onSelectClient={onSelectClient}
+        />
       </div>
 
       <RadioClientsList
@@ -704,6 +912,7 @@ export function HardwareRadioSection({
         onFilterChange={setWifiClientFilter}
         count5g={count5g}
         sigWeak={sigWeak}
+        hasClientRssi={hasClientRssi}
         compact={compact}
         onSelectClient={onSelectClient}
       />

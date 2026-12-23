@@ -36,12 +36,49 @@ func TrackedBlockDevices(site *config.SiteConfig) (primary, secondary string) {
 	return config.BlockBaseName(site.PrimaryBlockDevice()), config.BlockBaseName(site.SecondaryBlockDevice())
 }
 
+// AllTrackedBlockDevices returns unique physical block basenames across StorageVolumes
+// and legacy StorageMounts so multi-NVMe hosts get live diskstats for every physical drive.
+func AllTrackedBlockDevices(site *config.SiteConfig) []string {
+	return allTrackedBlockDevicesWith(site, DefaultStorageResolver())
+}
+
+func allTrackedBlockDevicesWith(site *config.SiteConfig, resolver StorageResolver) []string {
+	if site == nil {
+		return nil
+	}
+	seen := make(map[string]bool, 4)
+	out := make([]string, 0, 4)
+	add := func(dev string) {
+		dev = strings.TrimSpace(dev)
+		if dev == "" || seen[dev] {
+			return
+		}
+		seen[dev] = true
+		out = append(out, dev)
+	}
+	if len(site.StorageVolumes) > 0 {
+		mounts := resolver.parseMounts()
+		for _, vol := range site.StorageVolumes {
+			res := resolver.resolveMountWithMap(mounts, vol.Mount, vol.BlockDev)
+			add(res.PhysicalDev)
+		}
+	}
+	pri, sec := TrackedBlockDevices(site)
+	add(pri)
+	add(sec)
+	return out
+}
+
 // ReadBlockDiskStats reads /proc/diskstats (pure kernel RAM, never wakes sleeping HDDs).
 func ReadBlockDiskStats(site *config.SiteConfig) map[string][2]uint64 {
 	res := make(map[string][2]uint64, 4)
-	primary, secondary := TrackedBlockDevices(site)
-	if primary == "" && secondary == "" {
+	tracked := AllTrackedBlockDevices(site)
+	if len(tracked) == 0 {
 		return res
+	}
+	want := make(map[string]bool, len(tracked))
+	for _, dev := range tracked {
+		want[dev] = true
 	}
 	b, err := os.ReadFile("/proc/diskstats")
 	if err != nil {
@@ -53,7 +90,7 @@ func ReadBlockDiskStats(site *config.SiteConfig) map[string][2]uint64 {
 			continue
 		}
 		dev := f[2]
-		if (primary == "" || dev != primary) && (secondary == "" || dev != secondary) {
+		if !want[dev] {
 			continue
 		}
 		rSec, err1 := strconv.ParseUint(f[5], 10, 64)
@@ -120,7 +157,7 @@ func UpdateDiskIORates(site *config.SiteConfig, now time.Time, cur map[string][2
 		rMBs := math.Round(float64(dRead)*512.0/(1024.0*1024.0)/dt*10000) / 10000
 		wMBs := math.Round(float64(dWrite)*512.0/(1024.0*1024.0)/dt*10000) / 10000
 		rates[dev] = DiskIORate{ReadMBs: rMBs, WriteMBs: wMBs}
-		if secondary != "" && dev == secondary && (dRead > 0 || dWrite > 0) {
+		if secondary != "" && !strings.HasPrefix(secondary, "nvme") && dev == secondary && (dRead > 0 || dWrite > 0) {
 			sataActive = true
 		}
 	}
@@ -139,17 +176,8 @@ func nvmeControllerName(base string) string {
 
 // ReadNVMeTempC reads the primary NVMe controller hwmon temperature in Celsius.
 func ReadNVMeTempC(primaryBase string) float64 {
-	ctrl := nvmeControllerName(primaryBase)
-	if ctrl == "" {
-		return 0
-	}
-	paths, _ := filepath.Glob(filepath.Join("/sys/class/nvme", ctrl, "hwmon*/temp1_input"))
-	for _, p := range paths {
-		if v, err := strconv.ParseFloat(ReadTrim(p), 64); err == nil && v > 0 {
-			return sysx.Round1(v / 1000.0)
-		}
-	}
-	return 0
+	tempC, _ := readNVMeTempsAt("/sys", primaryBase)
+	return tempC
 }
 
 // MountedPaths parses /proc/mounts and returns the set of mounted target paths.
@@ -185,9 +213,81 @@ func stringOrDefault(v, fallback string) string {
 }
 
 type diskTargetSpec struct {
-	id, name, model, mount, dev, fs, role string
-	tempC                                 float64
-	state                                 string
+	id, smartID, name, model, mount, dev, physDev, driveBus, fs, role string
+	backingChain                                                      []string
+	system                                                            bool
+	tempC                                                             float64
+	sensorTemps                                                       []float64
+	state                                                             string
+}
+
+func defaultModelForBus(bus string) string {
+	switch bus {
+	case "nvme":
+		return "NVMe SSD"
+	case "usb":
+		return "USB Storage"
+	default:
+		return "SATA Drive"
+	}
+}
+
+func buildVolumeTargets(site *config.SiteConfig, resolver StorageResolver, sataState string, onNVMeTemp func(float64)) []diskTargetSpec {
+	mounts := resolver.parseMounts()
+	sysRoot := resolver.sysRoot()
+	hwmonRoot := filepath.Join(sysRoot, "class", "hwmon")
+	targets := make([]diskTargetSpec, 0, len(site.StorageVolumes))
+	for _, vol := range site.StorageVolumes {
+		if strings.TrimSpace(vol.Mount) == "" {
+			continue
+		}
+		res := resolver.resolveMountWithMap(mounts, vol.Mount, vol.BlockDev)
+		tempC := 0.0
+		var sensorTemps []float64
+		state := "active"
+		switch res.DriveBus {
+		case "nvme":
+			tempC, sensorTemps = readNVMeTempsAt(sysRoot, res.PhysicalDev)
+			if tempC > 0 && onNVMeTemp != nil {
+				onNVMeTemp(tempC)
+			}
+		case "sata":
+			if res.Rotational {
+				state = sataState
+				if state == "active" {
+					tempC = readDriveTempC(hwmonRoot, res.PhysicalDev)
+				}
+			} else {
+				tempC = readDriveTempC(hwmonRoot, res.PhysicalDev)
+			}
+		}
+		smartID := vol.SmartID
+		if smartID == "" {
+			smartID = vol.ID
+		}
+		dev := res.SourceDev
+		if dev == "" {
+			dev = vol.BlockDev
+		}
+		targets = append(targets, diskTargetSpec{
+			id:           vol.ID,
+			smartID:      smartID,
+			name:         stringOrDefault(vol.Label, vol.ID),
+			model:        stringOrDefault(res.Model, defaultModelForBus(res.DriveBus)),
+			mount:        vol.Mount,
+			dev:          dev,
+			physDev:      res.PhysicalDev,
+			driveBus:     res.DriveBus,
+			backingChain: res.BackingChain,
+			system:       vol.System,
+			fs:           stringOrDefault(vol.Filesystem, res.Filesystem),
+			role:         vol.Role,
+			tempC:        tempC,
+			sensorTemps:  sensorTemps,
+			state:        state,
+		})
+	}
+	return targets
 }
 
 func buildDiskTargets(site *config.SiteConfig, nvmeTemp, sataTemp float64, sataState string) []diskTargetSpec {
@@ -203,28 +303,41 @@ func buildDiskTargets(site *config.SiteConfig, nvmeTemp, sataTemp float64, sataS
 	priBase := config.BlockBaseName(priDev)
 	secBase := config.BlockBaseName(secDev)
 	nvmeModel := readBlockModel(priBase, "NVMe SSD")
-	sataModel := readBlockModel(secBase, "SATA Drive")
+	secBus := detectDriveBus("/sys", secBase)
+	secModel := readBlockModel(secBase, defaultModelForBus(secBus))
 
 	var targets []diskTargetSpec
 	if priMount != "" {
+		priBus := detectDriveBus("/sys", priBase)
+		_, priSensors := readNVMeTempsAt("/sys", priBase)
 		targets = append(targets, diskTargetSpec{
-			id: "nvme-docker", name: stringOrDefault(site.StorageMounts.PrimaryLabel, "主应用数据盘"), model: nvmeModel,
-			mount: priMount, dev: priDev, fs: stringOrDefault(site.StorageMounts.PrimaryFS, "ext4"),
-			role: site.StorageMounts.PrimaryRole, tempC: nvmeTemp, state: "active",
+			id: "nvme-docker", smartID: "nvme", name: stringOrDefault(site.StorageMounts.PrimaryLabel, "主应用数据盘"), model: nvmeModel,
+			mount: priMount, dev: priDev, physDev: priBase, driveBus: priBus, fs: stringOrDefault(site.StorageMounts.PrimaryFS, "ext4"),
+			role: site.StorageMounts.PrimaryRole, tempC: nvmeTemp, sensorTemps: priSensors, state: "active",
 		})
 	}
 	if secMount != "" {
+		secState := sataState
+		var secSensors []float64
+		if secBus == "nvme" {
+			secState = "active"
+			sataTemp, secSensors = readNVMeTempsAt("/sys", secBase)
+		}
 		targets = append(targets, diskTargetSpec{
-			id: "sata-data", name: stringOrDefault(site.StorageMounts.SecondaryLabel, "辅助数据盘"), model: sataModel,
-			mount: secMount, dev: secDev, fs: stringOrDefault(site.StorageMounts.SecondaryFS, "exFAT"),
-			role: site.StorageMounts.SecondaryRole, tempC: sataTemp, state: sataState,
+			id: "sata-data", smartID: "sata", name: stringOrDefault(site.StorageMounts.SecondaryLabel, "辅助数据盘"), model: secModel,
+			mount: secMount, dev: secDev, physDev: secBase, driveBus: secBus, fs: stringOrDefault(site.StorageMounts.SecondaryFS, "exFAT"),
+			role: site.StorageMounts.SecondaryRole, tempC: sataTemp, sensorTemps: secSensors, state: secState,
 		})
 	}
 	if ovlMount != "" {
+		ovlBase := config.BlockBaseName(ovlDev)
+		if ovlBase == "" {
+			ovlBase = priBase
+		}
 		targets = append(targets, diskTargetSpec{
-			id: "nvme-overlay", name: stringOrDefault(site.StorageMounts.OverlayLabel, "系统 Overlay"), model: nvmeModel,
-			mount: ovlMount, dev: ovlDev, fs: stringOrDefault(site.StorageMounts.OverlayFS, "ext4"),
-			role: site.StorageMounts.OverlayRole, tempC: nvmeTemp, state: "active",
+			id: "nvme-overlay", smartID: "nvme", name: stringOrDefault(site.StorageMounts.OverlayLabel, "系统 Overlay"), model: nvmeModel,
+			mount: ovlMount, dev: ovlDev, physDev: ovlBase, driveBus: detectDriveBus("/sys", ovlBase), system: true,
+			fs: stringOrDefault(site.StorageMounts.OverlayFS, "ext4"), role: site.StorageMounts.OverlayRole, tempC: nvmeTemp, state: "active",
 		})
 	}
 	return targets
@@ -241,10 +354,8 @@ func SampleDiskIO(site *config.SiteConfig, now time.Time, prev map[string]DiskIO
 
 // ReadDisks collects capacity, temperature, and I/O telemetry for configured disks.
 func ReadDisks(site *config.SiteConfig, sataState string, sataLastIO time.Time, rates map[string]DiskIORate, onNVMeTemp func(float64)) []model.DiskTelemetry {
-	priBase := config.BlockBaseName(site.PrimaryBlockDevice())
-	nvmeTemp := ReadNVMeTempC(priBase)
-	if nvmeTemp > 0 && onNVMeTemp != nil {
-		onNVMeTemp(nvmeTemp)
+	if site == nil {
+		return nil
 	}
 	if !sataLastIO.IsZero() && time.Since(sataLastIO) < 45*time.Second {
 		sataState = "active"
@@ -252,11 +363,22 @@ func ReadDisks(site *config.SiteConfig, sataState string, sataLastIO time.Time, 
 	if sataState == "" {
 		sataState = "standby"
 	}
-	sataTemp := 0.0
-	if sataState == "active" && site.SecondaryStorageMount() != "" {
-		sataTemp = ReadSataDriveTempC(config.BlockBaseName(site.SecondaryBlockDevice()))
+	var targets []diskTargetSpec
+	if len(site.StorageVolumes) > 0 {
+		targets = buildVolumeTargets(site, DefaultStorageResolver(), sataState, onNVMeTemp)
+	} else {
+		priBase := config.BlockBaseName(site.PrimaryBlockDevice())
+		nvmeTemp := ReadNVMeTempC(priBase)
+		if nvmeTemp > 0 && onNVMeTemp != nil {
+			onNVMeTemp(nvmeTemp)
+		}
+		sataTemp := 0.0
+		secBase := config.BlockBaseName(site.SecondaryBlockDevice())
+		if sataState == "active" && site.SecondaryStorageMount() != "" && !strings.HasPrefix(secBase, "nvme") {
+			sataTemp = ReadSataDriveTempC(secBase)
+		}
+		targets = buildDiskTargets(site, nvmeTemp, sataTemp, sataState)
 	}
-	targets := buildDiskTargets(site, nvmeTemp, sataTemp, sataState)
 	if len(targets) == 0 {
 		return nil
 	}
@@ -278,32 +400,46 @@ func ReadDisks(site *config.SiteConfig, sataState string, sataLastIO time.Time, 
 			usedBytes = 0
 		}
 		var readMBs, writeMBs *float64
-		if r, ok := rates[BlockKeyForDevice(t.dev)]; ok {
+		rateKey := t.physDev
+		if rateKey == "" {
+			rateKey = BlockKeyForDevice(t.dev)
+		}
+		if r, ok := rates[rateKey]; ok {
 			readMBs, writeMBs = &r.ReadMBs, &r.WriteMBs
 		}
 		disks = append(disks, model.DiskTelemetry{
-			ID:         t.id,
-			Name:       t.name,
-			Model:      t.model,
-			Mount:      t.mount,
-			Device:     t.dev,
-			Filesystem: t.fs,
-			Role:       t.role,
-			TotalGB:    sysx.Round1(totalBytes / (1024 * 1024 * 1024)),
-			UsedGB:     sysx.Round1(usedBytes / (1024 * 1024 * 1024)),
-			TempC:      t.tempC,
-			ReadMBs:    readMBs,
-			WriteMBs:   writeMBs,
-			State:      t.state,
+			ID:           t.id,
+			SmartID:      t.smartID,
+			Name:         t.name,
+			Model:        t.model,
+			Mount:        t.mount,
+			Device:       t.dev,
+			PhysicalDev:  t.physDev,
+			DriveBus:     t.driveBus,
+			BackingChain: t.backingChain,
+			System:       t.system,
+			Filesystem:   t.fs,
+			Role:         t.role,
+			TotalGB:      sysx.Round1(totalBytes / (1024 * 1024 * 1024)),
+			UsedGB:       sysx.Round1(usedBytes / (1024 * 1024 * 1024)),
+			TempC:        t.tempC,
+			SensorTemps:  t.sensorTemps,
+			ReadMBs:      readMBs,
+			WriteMBs:     writeMBs,
+			State:        t.state,
 		})
 	}
 	return disks
 }
 
-// ReadSataPowerState queries hdparm -C for the configured secondary block device.
+// ReadSataPowerState queries hdparm -C for the configured secondary spinning block device.
+// Never invokes hdparm -C on NVMe devices or dual-NVMe hosts without rotational disks.
 func ReadSataPowerState(site *config.SiteConfig) string {
+	if site != nil && len(site.StorageVolumes) > 0 && !HasAnyRotationalDisk(site) {
+		return "active"
+	}
 	secBase := config.BlockBaseName(site.SecondaryBlockDevice())
-	if secBase == "" {
+	if secBase == "" || strings.HasPrefix(secBase, "nvme") {
 		return "unknown"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

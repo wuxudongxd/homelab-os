@@ -33,9 +33,17 @@ type Deps struct {
 // Decision describes the evaluated authentication state for an HTTP request.
 type Decision struct {
 	Authenticated bool
+	Forbidden     bool
+	ProxyMissing  bool
 	AuthEnabled   bool
+	AuthMode      string
 	Method        string
 	Label         string
+	User          string
+	DisplayName   string
+	Email         string
+	Groups        []string
+	Error         string
 }
 
 func (d Deps) site() *config.SiteConfig {
@@ -238,24 +246,35 @@ func (m *Manager) matchWhitelist(cfg *ParsedConfig, r *http.Request, deps Deps) 
 }
 
 func (m *Manager) Evaluate(r *http.Request, deps Deps) Decision {
+	site := deps.site()
+	authMode := site.EffectiveAuthMode()
+	if authMode == "authelia" {
+		// Short-circuit BEFORE CurrentConfig so authelia mode never requires auth.json.
+		return m.evaluateAuthelia(r, site)
+	}
+	if authMode == "hybrid" {
+		if dec := m.evaluateAuthelia(r, site); dec.Authenticated || dec.Forbidden {
+			return dec
+		}
+	}
 	if m == nil {
-		return Decision{Authenticated: true, AuthEnabled: false, Method: "disabled"}
+		return Decision{Authenticated: true, AuthEnabled: false, AuthMode: authMode, Method: "disabled"}
 	}
 	now := time.Now()
 	cfg := m.CurrentConfig(now)
 	if cfg == nil || !cfg.enabled {
-		return Decision{Authenticated: true, AuthEnabled: false, Method: "disabled"}
+		return Decision{Authenticated: true, AuthEnabled: false, AuthMode: authMode, Method: "disabled"}
 	}
 	if cfg.failClosed {
-		return Decision{Authenticated: false, AuthEnabled: true, Method: "none"}
+		return Decision{Authenticated: false, AuthEnabled: true, AuthMode: authMode, Method: "none"}
 	}
 	if ok, method, label := m.matchWhitelist(cfg, r, deps); ok {
-		return Decision{Authenticated: true, AuthEnabled: true, Method: method, Label: label}
+		return Decision{Authenticated: true, AuthEnabled: true, AuthMode: authMode, Method: method, Label: label}
 	}
 	if ck, err := r.Cookie(SessionCookieName); err == nil && m.VerifySessionToken(cfg, ck.Value, now) {
-		return Decision{Authenticated: true, AuthEnabled: true, Method: "cookie"}
+		return Decision{Authenticated: true, AuthEnabled: true, AuthMode: authMode, Method: "cookie"}
 	}
-	return Decision{Authenticated: false, AuthEnabled: true, Method: "none"}
+	return Decision{Authenticated: false, AuthEnabled: true, AuthMode: authMode, Method: "none"}
 }
 
 func IsExemptPath(p string) bool {
@@ -270,7 +289,10 @@ func IsExemptPath(p string) bool {
 }
 
 func isHTTPSRequest(r *http.Request) bool {
-	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") || r.TLS != nil
+	if r.TLS != nil {
+		return true
+	}
+	return httpx.IsTrustedProxyPeer(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
@@ -287,15 +309,57 @@ func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manager) Middleware(next http.Handler, deps Deps) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		site := deps.site()
+		authMode := site.EffectiveAuthMode()
+		if authMode == "authelia" {
+			// In authelia mode, NEVER bypass Evaluate for IsSpeedHost and protect static SPA paths too.
+			if isAutheliaExemptPath(r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			dec := m.Evaluate(r, deps)
+			if dec.ProxyMissing {
+				httpx.WriteAPIError(w, http.StatusServiceUnavailable, httpx.CodeAuthProxyRequired, dec.Error)
+				return
+			}
+			if dec.Forbidden {
+				// Peer, X-HL-Proxy, and Remote-User are already verified: allow static SPA
+				// GET/HEAD assets through so React mounts and renders <SsoForbiddenGate />
+				// from /api/v1/auth/status (403) instead of showing raw JSON on "/".
+				if !strings.HasPrefix(r.URL.Path, "/api/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+					next.ServeHTTP(w, r)
+					return
+				}
+				httpx.WriteJSONStatus(w, http.StatusForbidden, autheliaForbiddenPayload(dec, site))
+				return
+			}
+			if !dec.Authenticated {
+				httpx.WriteJSONStatus(w, http.StatusUnauthorized, map[string]any{
+					"ok":           false,
+					"code":         httpx.CodeAuthProxyRequired,
+					"error":        "unauthorized",
+					"authRequired": true,
+					"authMode":     "authelia",
+				})
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		host := strings.ToLower(r.Host)
 		if h, _, e := net.SplitHostPort(host); e == nil {
 			host = h
 		}
-		if deps.site().IsSpeedHost(host) || IsExemptPath(r.URL.Path) {
+		if site.IsSpeedHost(host) || IsExemptPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		dec := m.Evaluate(r, deps)
+		if dec.Forbidden {
+			httpx.WriteJSONStatus(w, http.StatusForbidden, autheliaForbiddenPayload(dec, site))
+			return
+		}
 		if !dec.Authenticated {
 			httpx.WriteJSONStatus(w, http.StatusUnauthorized, map[string]any{
 				"ok":           false,
@@ -328,15 +392,50 @@ func (m *Manager) HandleStatus(w http.ResponseWriter, r *http.Request, deps Deps
 		httpx.WriteAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return
 	}
+	site := deps.site()
 	dec := m.Evaluate(r, deps)
+	if site.EffectiveAuthMode() == "authelia" {
+		if dec.ProxyMissing {
+			httpx.WriteAPIError(w, http.StatusServiceUnavailable, httpx.CodeAuthProxyRequired, dec.Error)
+			return
+		}
+		if dec.Forbidden {
+			httpx.WriteJSONStatus(w, http.StatusForbidden, autheliaForbiddenPayload(dec, site))
+			return
+		}
+		httpx.WriteJSON(w, autheliaStatusPayload(dec, site))
+		return
+	}
+	if dec.Forbidden {
+		httpx.WriteJSONStatus(w, http.StatusForbidden, autheliaForbiddenPayload(dec, site))
+		return
+	}
 	resp := map[string]any{
 		"ok":            true,
 		"authenticated": dec.Authenticated,
 		"authEnabled":   dec.AuthEnabled,
+		"authMode":      dec.AuthMode,
 		"method":        dec.Method,
 	}
 	if dec.Authenticated && dec.Label != "" {
 		resp["label"] = dec.Label
+	}
+	if dec.Method == "authelia" && dec.Authenticated {
+		if dec.User != "" {
+			resp["user"] = dec.User
+		}
+		if dec.DisplayName != "" {
+			resp["displayName"] = dec.DisplayName
+		}
+		if dec.Email != "" {
+			resp["email"] = dec.Email
+		}
+		if len(dec.Groups) > 0 {
+			resp["groups"] = dec.Groups
+		}
+		if logoutURL := autheliaLogoutURL(site); logoutURL != "" {
+			resp["logoutUrl"] = logoutURL
+		}
 	}
 	httpx.WriteJSON(w, resp)
 }
@@ -344,6 +443,10 @@ func (m *Manager) HandleStatus(w http.ResponseWriter, r *http.Request, deps Deps
 func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request, deps Deps) {
 	if r.Method != http.MethodPost {
 		httpx.WriteAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
+		return
+	}
+	if deps.site().EffectiveAuthMode() == "authelia" {
+		httpx.WriteAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "由 Authelia 统一认证管理")
 		return
 	}
 	now := time.Now()
@@ -427,6 +530,23 @@ func (m *Manager) HandleLogout(w http.ResponseWriter, r *http.Request, deps Deps
 		httpx.WriteAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return
 	}
+	site := deps.site()
+	if site.EffectiveAuthMode() == "authelia" {
+		dec := m.Evaluate(r, deps)
+		if dec.User != "" {
+			deps.audit("security", "info", "Authelia 会话登出", map[string]string{
+				"user":   dec.User,
+				"client": httpx.ClientIP(r),
+			})
+		}
+		clearSessionCookie(w, r)
+		resp := map[string]any{"ok": true}
+		if redirectURL := autheliaLogoutURL(site); redirectURL != "" {
+			resp["redirectUrl"] = redirectURL
+		}
+		httpx.WriteJSON(w, resp)
+		return
+	}
 	if dec := m.Evaluate(r, deps); dec.Authenticated && dec.AuthEnabled && m != nil {
 		if err := m.BumpSessionVersion(); err != nil {
 			httpx.WriteAPIError(w, http.StatusInternalServerError, httpx.CodeLogoutFailed, "会话注销失败")
@@ -443,6 +563,10 @@ func (m *Manager) HandleLogout(w http.ResponseWriter, r *http.Request, deps Deps
 func (m *Manager) HandlePassword(w http.ResponseWriter, r *http.Request, deps Deps) {
 	if r.Method != http.MethodPost {
 		httpx.WriteAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
+		return
+	}
+	if deps.site().EffectiveAuthMode() == "authelia" {
+		httpx.WriteAPIError(w, http.StatusForbidden, httpx.CodeForbidden, "请通过 Authelia 修改密码")
 		return
 	}
 	if m == nil {

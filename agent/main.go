@@ -80,7 +80,67 @@ func defaultInitAuthPath() string {
 	return "auth.json"
 }
 
+func parseListenAddrs(raw string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		addr := strings.TrimSpace(part)
+		if addr == "" || seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		out = append(out, addr)
+	}
+	if len(out) == 0 {
+		return []string{"127.0.0.1:4180"}
+	}
+	return out
+}
+
+func openListeners(ctx context.Context, raw string) ([]net.Listener, error) {
+	addrs := parseListenAddrs(raw)
+	listeners := make([]net.Listener, 0, len(addrs))
+	for _, addr := range addrs {
+		ln, err := listenTCP(ctx, addr)
+		if err != nil {
+			for _, prev := range listeners {
+				_ = prev.Close()
+			}
+			return nil, fmt.Errorf("listen %s: %w", addr, err)
+		}
+		listeners = append(listeners, ln)
+	}
+	return listeners, nil
+}
+
+func serveListeners(srv *http.Server, listeners []net.Listener) error {
+	if len(listeners) == 1 {
+		return srv.Serve(listeners[0])
+	}
+	errCh := make(chan error, len(listeners))
+	for _, ln := range listeners {
+		l := ln
+		go func() {
+			defer recoverTask("http_serve")
+			err := srv.Serve(l)
+			if err != nil && err != http.ErrServerClosed {
+				errCh <- err
+				return
+			}
+			errCh <- nil
+		}()
+	}
+	var firstErr error
+	for range listeners {
+		if err := <-errCh; err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
 func shutdownAgent(srv *http.Server, agent *Agent) {
+	stopMiWiFiRuntime()
 	agent.life.cancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -192,7 +252,7 @@ func main() {
 		log.Fatalf("router resource protection: %v", err)
 	}
 	agent := NewAgent(cfg)
-	if installedRouter {
+	if installedRouter && activePlatformRuntime().IsOpenWrt() {
 		agent.startWorker(func() {
 			for agent.life.ctx.Err() == nil {
 				if err := serveRescue(agent.life.ctx); err != nil {
@@ -207,9 +267,12 @@ func main() {
 		})
 	}
 
-	log.Printf("homelab-agent v%s listening on %s (static=%s, mihomo=%s)", AgentVersion, cfg.ListenAddr, cfg.StaticDir, cfg.MihomoURL)
+	listeners, err := openListeners(agent.life.ctx, cfg.ListenAddr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("homelab-agent v%s listening on %s (mode=%s, static=%s, mihomo=%s)", AgentVersion, cfg.ListenAddr, activePlatformRuntime().Mode, cfg.StaticDir, cfg.MihomoURL)
 	srv := &http.Server{
-		Addr:              cfg.ListenAddr,
 		Handler:           agent.routes(),
 		BaseContext:       func(net.Listener) context.Context { return agent.life.ctx },
 		ReadHeaderTimeout: 10 * time.Second,
@@ -229,7 +292,7 @@ func main() {
 		log.Printf("received signal %v, flushing telemetry & shutting down...", sig)
 		shutdownAgent(srv, agent)
 	}()
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := serveListeners(srv, listeners); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 	<-done

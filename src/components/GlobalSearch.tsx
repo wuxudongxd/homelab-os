@@ -37,7 +37,8 @@ import {
 import { DeviceIcon } from "./DeviceIcon";
 import { safeLocalGet, safeLocalRemove, safeLocalSet } from "../lib/storage";
 import { telemetryStore } from "../store/telemetryStore";
-import type { ClientDevice, DeviceKind, NetworkSnapshot } from "../types/network";
+import { hasDevicePolicyRules, resolveCapabilities, resolvePolicyTab } from "../engine/capabilities.ts";
+import type { ClientDevice, DeviceKind, NetworkSnapshot, PlatformCapabilities, PlatformMode } from "../types/network";
 import type { V5Module } from "./v5/UniFiShell";
 
 /** Where a result leads. App owns navigation; search only names the place. */
@@ -170,14 +171,44 @@ export function clearSearchHistory(): void {
   safeLocalRemove(SEARCH_HISTORY_KEY);
 }
 
+function filterPagesByCapabilities(caps: PlatformCapabilities): SearchItem[] {
+  const showPolicy = caps.zoneFirewall || caps.devicePause || hasDevicePolicyRules(caps);
+  const policyTab = resolvePolicyTab("zones", caps);
+  return PAGES.flatMap((item): SearchItem[] => {
+    if (item.id === "page:policy") {
+      if (!showPolicy) return [];
+      return [{ ...item, target: { kind: "page", module: "policy", tab: policyTab } }];
+    }
+    if (item.id === "page:settings-remote" && !caps.tailscale) return [];
+    if (item.id === "page:rules" && !caps.mihomoRuleProviders && !caps.nikkiRules) return [];
+    if (item.id === "page:dhcp" && !caps.staticDhcpRead && !caps.staticDhcpWrite) return [];
+    return [item];
+  });
+}
+
+function filterQuickModulesByCapabilities(caps: PlatformCapabilities): QuickModule[] {
+  const showPolicy = caps.zoneFirewall || caps.devicePause || hasDevicePolicyRules(caps);
+  const policyTab = resolvePolicyTab("zones", caps);
+  return QUICK_MODULES.flatMap((mod): QuickModule[] => {
+    if (mod.id === "page:policy") {
+      if (!showPolicy) return [];
+      return [{ ...mod, target: { kind: "page", module: "policy", tab: policyTab } }];
+    }
+    return [mod];
+  });
+}
+
 function buildSearchIndex(
   clients: NetworkSnapshot["clients"],
   ports: NetworkSnapshot["ports"],
   proxyGroups: NetworkSnapshot["proxyGroups"],
   docker: NetworkSnapshot["docker"],
   storage: NetworkSnapshot["storage"],
+  capabilities?: Partial<PlatformCapabilities>,
+  platformMode?: PlatformMode,
 ): SearchItem[] {
-  const items: SearchItem[] = [...PAGES];
+  const caps = resolveCapabilities({ capabilities: capabilities as PlatformCapabilities | undefined, platformMode });
+  const items: SearchItem[] = [...filterPagesByCapabilities(caps)];
   const toHardware: SearchTarget = { kind: "page", module: "hardware", tab: "ports" };
   for (const c of clients) {
     const name = c.alias || c.name;
@@ -237,7 +268,15 @@ function buildSearchIndex(
 
 /** Everything searchable, built only from data already in memory. */
 export function searchIndex(snap: NetworkSnapshot): SearchItem[] {
-  return buildSearchIndex(snap.clients, snap.ports, snap.proxyGroups, snap.docker, snap.storage);
+  return buildSearchIndex(
+    snap.clients,
+    snap.ports,
+    snap.proxyGroups,
+    snap.docker,
+    snap.storage,
+    snap.capabilities,
+    snap.platformMode,
+  );
 }
 
 export function searchItems(items: SearchItem[], query: string, limit = 40): SearchItem[] {
@@ -349,11 +388,13 @@ function historyDevice(entry: SearchHistoryEntry) {
 
 function SearchEmptyPanel({
   recentItems,
+  quickModules,
   activeDevices,
   onClearHistory,
   onSelect,
 }: {
   recentItems: SearchHistoryEntry[];
+  quickModules: QuickModule[];
   activeDevices: ClientDevice[];
   onClearHistory: () => void;
   onSelect: (entry: SearchHistoryEntry) => void;
@@ -392,7 +433,7 @@ function SearchEmptyPanel({
       <div>
         <div className="mb-2.5 text-[length:var(--u5-fs-sm)] font-semibold tracking-wide text-[var(--u5-ink-3)]">{tr("常用模块")}</div>
         <div className="flex flex-wrap gap-2">
-          {QUICK_MODULES.map((mod) => {
+          {quickModules.map((mod) => {
             const Icon = mod.icon;
             return (
               <button
@@ -469,10 +510,12 @@ function SearchLayer({
   const hasQuery = deferred.trim().length > 0;
 
   // The index is built once per opening. Live rates never change what is found.
-  const { clients, ports, proxyGroups, docker, storage } = activeSnap;
+  const { clients, ports, proxyGroups, docker, storage, capabilities, platformMode } = activeSnap;
+  const caps = useMemo(() => resolveCapabilities(activeSnap), [activeSnap]);
+  const quickModules = useMemo(() => filterQuickModulesByCapabilities(caps), [caps]);
   const index = useMemo(
-    () => buildSearchIndex(clients, ports, proxyGroups, docker, storage),
-    [clients, ports, proxyGroups, docker, storage],
+    () => buildSearchIndex(clients, ports, proxyGroups, docker, storage, capabilities, platformMode),
+    [clients, ports, proxyGroups, docker, storage, capabilities, platformMode],
   );
   const results = useMemo(() => (hasQuery ? searchItems(index, deferred, 32) : []), [index, deferred, hasQuery]);
   const current = Math.min(active, Math.max(0, results.length - 1));
@@ -616,6 +659,7 @@ function SearchLayer({
           {!hasQuery ? (
             <SearchEmptyPanel
               recentItems={recentItems}
+              quickModules={quickModules}
               activeDevices={activeDevices}
               onClearHistory={() => {
                 clearSearchHistory();

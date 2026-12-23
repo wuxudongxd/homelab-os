@@ -7,6 +7,7 @@ import (
 	"homelab-agent/internal/config"
 	hw "homelab-agent/internal/hardware"
 	"homelab-agent/internal/httpx"
+	"homelab-agent/internal/ops"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -67,6 +68,10 @@ func isHDIdleRunning() bool {
 type gatewayStorageRoutes struct{ deps gatewayRoutesDeps }
 
 func (h gatewayStorageRoutes) handleHDIdleGet(w http.ResponseWriter, r *http.Request) {
+	if site := activeSite(); isFNOSPlatform(site) && !hw.HasAnyRotationalDisk(site) {
+		writeJSON(w, hdIdleConfig{Available: false})
+		return
+	}
 	secs, err := h.deps.InventoryUCI(r.Context(), "hd-idle")
 	if err != nil {
 		writeJSON(w, hdIdleConfig{Available: false, Disk: defaultIdleDisk(), IdleMinutes: 10})
@@ -78,6 +83,10 @@ func (h gatewayStorageRoutes) handleHDIdleGet(w http.ResponseWriter, r *http.Req
 }
 
 func (h gatewayStorageRoutes) handleHDIdlePost(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeUnsupportedPlatform(w, "当前全固态主机不支持机械盘休眠策略")
+		return
+	}
 	var req struct {
 		Enabled     bool `json:"enabled"`
 		IdleMinutes int  `json:"idleMinutes"`
@@ -348,6 +357,14 @@ func findSambaShare(existing []sambaShareItem, id string) (sambaShareItem, bool)
 }
 
 func (h gatewayStorageRoutes) handleSambaSharesGet(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeJSON(w, map[string]any{
+			"shares":         ops.ReadFnOSSambaShares("", ""),
+			"readOnlyConfig": true,
+			"managedBy":      "fnos",
+		})
+		return
+	}
 	secs, err := h.deps.InventoryUCI(r.Context(), "samba4")
 	if err != nil {
 		writeAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "Samba 配置读取失败")
@@ -357,6 +374,10 @@ func (h gatewayStorageRoutes) handleSambaSharesGet(w http.ResponseWriter, r *htt
 }
 
 func (h gatewayStorageRoutes) handleSambaSharesPost(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeUnsupportedPlatform(w, "fnOS 共享配置由系统管理，当前仅支持只读查看")
+		return
+	}
 	var req sambaShareReq
 	if err := decodeJSONBody(w, r, &req, 8192); err != nil {
 		writeDecodeJSONError(w, err, "请求参数格式错误")

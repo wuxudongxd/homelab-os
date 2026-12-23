@@ -108,16 +108,42 @@ func sanitizeWANHours(hours []WANHour, nowMs int64) []WANHour {
 }
 
 func (a *Agent) restoreRates() {
+	defer func() {
+		if site := a.siteConfig(); site != nil && site.IsFNOS() && site.MiWiFi.Enabled {
+			setMiWiFiRateSink(func(at time.Time, upBytesSec, downBytesSec int64) {
+				if upBytesSec < 0 || downBytesSec < 0 {
+					return
+				}
+				ts := at.UnixMilli()
+				a.rates.mu.Lock()
+				if n := len(a.rates.wanRates); n > 0 && ts <= a.rates.wanRates[n-1].At {
+					ts = a.rates.wanRates[n-1].At + 1
+				}
+				a.rates.wanRates = append(recentRates(a.rates.wanRates, rateCapacity-1), RateSample{
+					At:   ts,
+					Up:   upBytesSec,
+					Down: downBytesSec,
+				})
+				a.rates.mu.Unlock()
+			})
+		}
+	}()
 	now := time.Now().UnixMilli()
 	// Always restore 24h WAN health history independently (survives power loss & restarts!)
+	var restoredHours []WANHour
 	whFile := filepath.Join(a.life.cfg.DataDir, "wan-health.json")
 	if info, err := os.Lstat(whFile); err == nil && info.Mode().IsRegular() && info.Size() <= 64*1024 {
 		if raw, err := os.ReadFile(whFile); err == nil {
 			var savedHours []WANHour
 			if json.Unmarshal(raw, &savedHours) == nil {
-				a.rates.wanHours = sanitizeWANHours(savedHours, now)
+				restoredHours = sanitizeWANHours(savedHours, now)
 			}
 		}
+	}
+	if len(restoredHours) > 0 {
+		a.rates.mu.Lock()
+		a.rates.wanHours = restoredHours
+		a.rates.mu.Unlock()
 	}
 
 	file := filepath.Join(a.life.cfg.DataDir, "rate-cache.json")
@@ -129,9 +155,6 @@ func (a *Agent) restoreRates() {
 	var saved rateCache
 	if err != nil || json.Unmarshal(raw, &saved) != nil {
 		return
-	}
-	if len(a.rates.wanHours) == 0 && len(saved.WANHours) > 0 {
-		a.rates.wanHours = sanitizeWANHours(saved.WANHours, now)
 	}
 	restore := func(samples []RateSample) []RateSample {
 		if len(samples) == 0 || now-samples[len(samples)-1].At > 60000 {
@@ -147,7 +170,17 @@ func (a *Agent) restoreRates() {
 		}
 		return samples
 	}
-	a.rates.wanRates = restore(saved.WAN)
+	restoredWAN := restore(saved.WAN)
+	var fallbackHours []WANHour
+	if len(saved.WANHours) > 0 {
+		fallbackHours = sanitizeWANHours(saved.WANHours, now)
+	}
+	a.rates.mu.Lock()
+	if len(a.rates.wanHours) == 0 && len(fallbackHours) > 0 {
+		a.rates.wanHours = fallbackHours
+	}
+	a.rates.wanRates = restoredWAN
+	a.rates.mu.Unlock()
 	// Called before starting the sampler goroutines.
 	summary := a.sub.traffic.LatestSummary()
 	summary.Rates = restore(saved.Mihomo)
@@ -171,6 +204,23 @@ func (tc *TrafficCollector) totals24h(now time.Time) *trafficTotals {
 	cutoff := now.Truncate(time.Minute).Add(-24 * time.Hour).Unix()
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
+	if site := activeSite(); site != nil && site.IsFNOS() {
+		down, up, ok := miwifiTraffic24hTotal()
+		if !ok {
+			return nil
+		}
+		var proxy uint64
+		addProxy := func(b *TrafficMinuteBucket) {
+			if b != nil && b.MinuteUnix >= cutoff {
+				proxy += b.ProxyDown + b.ProxyUp
+			}
+		}
+		for _, b := range tc.sealed {
+			addProxy(b)
+		}
+		addProxy(tc.current)
+		return &trafficTotals{Total: down + up, Proxy: proxy}
+	}
 	var totals trafficTotals
 	seen := false
 	add := func(b *TrafficMinuteBucket) {

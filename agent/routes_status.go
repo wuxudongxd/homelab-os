@@ -13,6 +13,7 @@ type statusRoutes struct{ a *Agent }
 
 func (h statusRoutes) register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/health", h.handleHealth)
+	mux.HandleFunc("/api/v1/capabilities", h.handleCapabilities)
 	mux.HandleFunc("/api/v1/floorplan/pins", h.handleFloorplanPins)
 	mux.HandleFunc("/api/v1/ports/history", h.handlePortsHistory)
 	mux.HandleFunc("/api/v1/radios", h.handleRadios)
@@ -21,12 +22,25 @@ func (h statusRoutes) register(mux *http.ServeMux) {
 }
 
 func (h statusRoutes) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	site := h.a.siteConfig()
+	caps := buildAgentCapabilities(h.a)
 	writeJSON(w, map[string]any{
-		"ok":      true,
-		"mode":    "live",
-		"host":    h.a.siteConfig().HostDisplayName(),
-		"version": AgentVersion,
+		"ok":           true,
+		"mode":         "live",
+		"host":         site.HostDisplayName(),
+		"version":      AgentVersion,
+		"platformMode": caps.PlatformMode,
+		"authMode":     site.EffectiveAuthMode(),
 	})
+}
+
+func (h statusRoutes) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, buildAgentCapabilities(h.a))
 }
 
 func (h statusRoutes) handleFloorplanPins(w http.ResponseWriter, r *http.Request) {
@@ -128,9 +142,22 @@ func (h statusRoutes) handleRadios(w http.ResponseWriter, r *http.Request) {
 	if history == nil {
 		history = []RadioHistoryPoint{}
 	}
+	site := a.siteConfig()
+	source := site.PrimaryAPSourceLabel()
+	if isFNOSPlatform(site) && site.MiWiFi.Enabled {
+		name := site.MiWiFi.RouterName
+		if name == "" {
+			name = "Gateway Router"
+		}
+		if site.GatewayIP != "" {
+			source = name + " (" + site.GatewayIP + ") / MiWiFi API"
+		} else {
+			source = name + " / MiWiFi API"
+		}
+	}
 	writeJSON(w, map[string]any{
 		"ok":        len(radios) > 0,
-		"source":    a.siteConfig().PrimaryAPSourceLabel(),
+		"source":    source,
 		"updatedAt": updatedAt,
 		"radios":    radios,
 		"history":   history,

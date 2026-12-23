@@ -11,7 +11,19 @@ import {
  * Pause, resume and wake for one device. Every restriction needs a second
  * press backed by a gateway ticket. Shared by the detail drawer and the quick view.
  */
-export function DevicePauseControls({ mac, name, wired }: { mac: string; name: string; wired: boolean }) {
+export function DevicePauseControls({
+  mac,
+  name,
+  wired,
+  pauseEnabled = true,
+  familyProtected = false,
+}: {
+  mac: string;
+  name: string;
+  wired: boolean;
+  pauseEnabled?: boolean;
+  familyProtected?: boolean;
+}) {
   const status = useControlStatus();
   const [note, setNote] = useState<string | null>(null);
   const action = useConfirmedAction();
@@ -19,8 +31,20 @@ export function DevicePauseControls({ mac, name, wired }: { mac: string; name: s
 
   const entry = deviceControl(status, mac);
   const self = sameMac(status?.operator?.mac, mac);
-  const writable = Boolean(status?.available && status.armed) && !self;
-  const blocked = !status ? tr("正在读取管控状态") : !status.available ? tr("仅在网关上可用") : self ? tr("当前操作设备不可限制") : !status.armed ? tr("管控写入尚未开放") : null;
+  const writable = pauseEnabled && !familyProtected && Boolean(status?.available && status.armed) && !self;
+  const blocked = !pauseEnabled
+    ? null
+    : familyProtected
+      ? tr("米家家人保护中，请先在米家调整后再操作")
+      : !status
+        ? tr("正在读取管控状态")
+        : !status.available
+          ? tr("仅在网关上可用")
+          : self
+            ? tr("当前操作设备不可限制")
+            : !status.armed
+              ? tr("管控写入尚未开放")
+              : null;
 
   const run = async (work: () => Promise<{ status?: ControlStatus }>, done?: string) => {
     action.setError(null);
@@ -42,14 +66,14 @@ export function DevicePauseControls({ mac, name, wired }: { mac: string; name: s
       {note && <p role="status" className="control-note">{note}</p>}
       {blocked && <p className="control-note">{blocked}</p>}
 
-      {entry ? (
+      {pauseEnabled && (entry ? (
         <div className="control-field">
           <span className="control-label">
             {entry.emergencySec ? tr("临时放行 / {0}", formatRemaining(entry.emergencySec))
               : modeLabel(entry.mode) + (entry.mode === "guard" ? "" : " / " + formatRemaining(entry.remainingSec))}
           </span>
           <div className="control-actions">
-            <Button className="control-action" variant="primary" onClick={() => void run(() => releaseDevice(mac), tr("已恢复"))}>{tr("恢复")}</Button>
+            <Button className="control-action" variant="primary" disabled={familyProtected} onClick={() => void run(() => releaseDevice(mac), tr("已恢复"))}>{tr("恢复")}</Button>
             {isPaused(entry.mode) && !entry.emergencySec && (
               <Button className="control-action" disabled={action.busy || !writable}
                 onClick={() => void action.request({ action: "emergency", mac }, tr("临时放行 {0} 1 小时", name))}>
@@ -68,7 +92,7 @@ export function DevicePauseControls({ mac, name, wired }: { mac: string; name: s
             ))}
           </div>
         </div>
-      )}
+      ))}
 
       {wired && (
         <div className="control-field">

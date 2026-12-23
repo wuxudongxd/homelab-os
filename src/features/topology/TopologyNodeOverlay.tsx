@@ -79,6 +79,7 @@ export function TopologyNodeOverlay({
   onToggleCollapse,
   onSpotlight,
   onSelectClient,
+  onOpenHardware,
 }: {
   nodes: TopoNode[];
   ports: NetworkSnapshot["ports"];
@@ -92,16 +93,17 @@ export function TopologyNodeOverlay({
   onToggleCollapse: (key: string) => void;
   onSpotlight?: (clientId: string | null) => void;
   onSelectClient: (clientId: string) => void;
+  onOpenHardware?: () => void;
 }) {
   return (
     <>
       {nodes.map((node) => {
         const isSsidNode = node.kind === "ssid";
-        const clickable = Boolean(node.clientId) || (isSsidNode && !forceExpandSsids);
+        const clickable = Boolean(node.clientId) || node.actionKind === "hardware" || (isSsidNode && !forceExpandSsids);
         const isIdle = (node.rxMbps ?? 0) + (node.txMbps ?? 0) <= 0.00005;
         const isCollapsed = node.collapsibleKey ? Boolean(collapsed[node.collapsibleKey]) : false;
 
-        const junctionOffsetX = node.kind === "gateway" ? 56 : isSsidNode ? (narrow ? 60 : 84) : 36;
+        const junctionOffsetX = node.kind === "gateway" || node.kind === "router-be3600" ? 56 : isSsidNode ? (narrow ? 60 : 84) : 36;
         const jLeft = orientation === "horizontal" ? node.x + junctionOffsetX : node.x;
         const jTop = orientation === "horizontal" ? node.y - 14 : isSsidNode ? node.y + 44 : node.y + 68;
 
@@ -118,6 +120,10 @@ export function TopologyNodeOverlay({
                 onClick={() => {
                   if (isSsidNode && node.collapsibleKey) {
                     onToggleCollapse(node.collapsibleKey);
+                  } else if (node.actionKind === "hardware" && onSpotlight) {
+                    onSpotlight(spotlightId === node.clientId ? null : (node.clientId ?? node.id));
+                  } else if (node.actionKind === "hardware" && onOpenHardware) {
+                    onOpenHardware();
                   } else if (node.clientId && onSpotlight) {
                     onSpotlight(spotlightId === node.clientId ? null : node.clientId);
                   } else if (node.clientId) {
@@ -132,7 +138,7 @@ export function TopologyNodeOverlay({
                 <TopologyNodeGlyph
                   kind={node.kind}
                   carrierId={node.carrierId}
-                  ports={node.kind === "gateway" ? ports : undefined}
+                  ports={node.kind === "gateway" || node.kind === "homelab-eq13" ? ports : undefined}
                   badge={
                     narrow
                       ? node.badge?.replace(/ (?:\(.*\)|IoT)$/, "").replace(tr("影音与音箱"), tr("影音音箱"))
@@ -152,7 +158,7 @@ export function TopologyNodeOverlay({
                     {node.subtitle}
                   </span>
                 )}
-                {node.kind !== "isp" && (
+                {node.kind !== "isp" && node.kind !== "modem-ont" && (
                   <div className="mt-0.5 flex items-center gap-1 md:gap-1.5 whitespace-nowrap u5-mono text-[length:var(--u5-fs-xs)]">
                     <span className={isIdle ? "text-[var(--u5-ink-3)]/60" : "text-[var(--rate-up)]"}>
                       ↑{rateLabel(node.txMbps, narrow)}
@@ -197,19 +203,31 @@ export function TopologySpotlightBar({
   spotlightId,
   spot,
   onSelectClient,
+  onOpenHardware,
   onDismiss,
 }: {
   spotlightId: string;
   spot: { chain: string[] } | null;
   onSelectClient: (id: string) => void;
+  onOpenHardware?: () => void;
   onDismiss?: () => void;
 }) {
+  const isHostSpotlight = spotlightId === "homelab-host";
   return (
     <div className="observe-spot-bar fixed inset-x-3 bottom-[90px] z-20 flex items-center gap-2 rounded-[var(--u5-r-modal)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)]/95 py-1.5 pl-3.5 pr-1.5 shadow-[0_0_3px_rgba(15,23,42,0.06)] backdrop-blur-sm md:inset-x-auto md:bottom-[68px] md:left-1/2 md:max-w-[560px] md:-translate-x-1/2 lg:bottom-5">
       <span className="min-w-0 flex-1 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink)]">
         {spot ? spot.chain.join(" / ") : tr("该设备不在当前拓扑视图")}
       </span>
-      {spot && (
+      {spot && isHostSpotlight && onOpenHardware && (
+        <button
+          type="button"
+          onClick={onOpenHardware}
+          className="u5-btn u5-btn-ghost shrink-0 text-[var(--u5-blue)]"
+        >
+          {tr("查看硬件孪生")}
+        </button>
+      )}
+      {spot && !isHostSpotlight && (
         <button
           type="button"
           onClick={() => onSelectClient(spotlightId)}

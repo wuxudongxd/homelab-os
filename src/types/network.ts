@@ -4,6 +4,208 @@ export type SimScenario =
   | "us5_failover"
   | "dual_wan_failover";
 
+export type PlatformMode = "openwrt" | "fnos-linux";
+export type ChassisProfile = "n150-6port" | "beelink-eq13";
+export type TopologyMode = "all-in-one" | "dual-node";
+export type AuthMode = "local" | "authelia" | "hybrid";
+export type ConntrackScope = "gateway" | "host" | "none";
+
+export interface PlatformCapabilities {
+  platformMode: PlatformMode;
+  chassisProfile: ChassisProfile;
+  topologyMode: TopologyMode;
+  authMode: AuthMode;
+  conntrackScope: ConntrackScope;
+
+  // Companion router & network controls
+  gatewayRouter: boolean;
+  devicePause: boolean;
+  deviceQos: boolean;
+  deviceSchedules: boolean;
+  deviceQuotas: boolean;
+  zoneFirewall: boolean;
+  sqm: boolean;
+  wanReconnect: boolean;
+  wanAddressHistory: boolean;
+  staticDhcpRead: boolean;
+  staticDhcpWrite: boolean;
+  portForwardsRead: boolean;
+  portForwardsWrite: boolean;
+  upnpRead: boolean;
+  upnpRevoke: boolean;
+  gatewayExposure: boolean;
+  dnsQueryStream: boolean;
+  dnsRewrites: boolean;
+  mihomoDnsSync: boolean;
+  mihomoRuleProviders: boolean;
+  nikkiRules: boolean;
+  nikkiAction: boolean;
+  rescueEndpoint: boolean;
+  safeOpsRecovery: boolean;
+  otaCheck: boolean;
+
+  // Wireless, RF & Bluetooth gates
+  radioTelemetry: boolean;
+  radioNeighborScan: boolean;
+  radioPerClientRssi: boolean;
+  wifiWalkTest: boolean;
+  bluetoothGateway: boolean;
+  bluetoothRssi: boolean;
+
+  // Host hardware & storage
+  fanControl: boolean;
+  cpuFreqControl: boolean;
+  hdIdle: boolean;
+  diskWakeTrace: boolean;
+  sambaSharesRead: boolean;
+  sambaSharesWrite: boolean;
+  sambaSessions: boolean;
+  crontabRead: boolean;
+  crontabWrite: boolean;
+  systemBackup: boolean;
+  hostReboot: boolean;
+
+  // Diagnostics & services
+  packetCapture: boolean;
+  traceroute: boolean;
+  mdns: boolean;
+  caddyRoutes: boolean;
+  docker: boolean;
+  tailscale: boolean;
+}
+
+/** Linux hwmon thermal sensor reading (coretemp, i915, spd5118, iwlwifi, nvme, acpitz). */
+export interface ThermalSensor {
+  id: string;
+  label: string;
+  driver: string;
+  tempC: number;
+  maxC?: number;
+  critC?: number;
+  subTemps?: number[];
+}
+
+export interface BluetoothAdapterTelemetry {
+  present: boolean;
+  hci: string;
+  vendorId: string;
+  productId: string;
+  name: string;
+  powered: boolean;
+}
+
+export interface WiFiAdapterTelemetry {
+  iface: string;
+  driver: string;
+  operstate: string;
+  tempC?: number;
+}
+
+/** Companion main router physical RJ45 port telemetry. */
+export interface GatewayRouterPort {
+  index: number;
+  label: string;
+  role: "wan" | "lan";
+  maxSpeedMbps: number;
+  speedMbps?: number;
+  linkUp: boolean;
+  peerName?: string;
+}
+
+/** Companion main router telemetry in dual-node mode (omitted in all-in-one gateway mode). */
+export interface GatewayRouterTelemetry {
+  provider: string;
+  model: string;
+  hardware?: string;
+  romVersion?: string;
+  name?: string;
+  locale?: string;
+  ip: string;
+  mac?: string;
+  wanMac?: string;
+  online: boolean;
+  authenticated: boolean;
+  authState: "ok" | "unconfigured" | "auth_failed" | "unreachable";
+  degraded?: boolean;
+  lastError?: string;
+  uptimeSec?: number;
+  cpuCores?: number;
+  cpuHz?: string;
+  cpuLoadPct?: number;
+  memUsedPct?: number;
+  memTotalMb?: number;
+  tempC?: number;
+  onlineClients?: number;
+  totalClients?: number;
+  wifiClients?: number;
+  wiredClients?: number;
+  wanProto?: "dhcp" | "pppoe" | "static";
+  wanIp?: string;
+  wanGateway?: string;
+  wanIpv6?: string;
+  wanUptimeSec?: number;
+  wanDownMbps?: number;
+  wanUpMbps?: number;
+  wanDownTotalBytes?: number;
+  wanUpTotalBytes?: number;
+  ipv6Enabled: boolean;
+  mloSupport?: boolean;
+  mloEnabled?: boolean;
+  ports?: GatewayRouterPort[];
+  portForwards?: number;
+  dmzEnabled?: boolean;
+  upnpEnabled?: boolean;
+  qosEnabled?: boolean;
+}
+
+/** Wireless band radio telemetry entry from /api/v1/radios. */
+export interface RadioTelemetry {
+  iface: string;
+  ssid: string;
+  band: "5 GHz" | "2.4 GHz";
+  channel: number;
+  freqGhz: string;
+  widthMhz?: number;
+  txPowerDbm: number;
+  txPowerMode?: "max" | "mid" | "min";
+  noiseFloorDbm: number;
+  maxRateMbps: number;
+  coChannelExternal: number;
+  strongNeighbors: number;
+  strongestDbm: number;
+  clientsCount: number;
+  scanAvailable?: boolean;
+  mloEnabled?: boolean;
+}
+
+/** Console authentication gate state. */
+export type AuthStatus = "checking" | "locked" | "forbidden" | "authenticated" | "offline";
+
+/** Typed payload from GET /api/v1/auth/status (including 200, 401, and 403 responses). */
+export interface AuthSessionInfo {
+  ok?: boolean;
+  authenticated: boolean;
+  authEnabled: boolean;
+  forbidden?: boolean;
+  authMode: AuthMode;
+  method: string;
+  user?: string;
+  displayName?: string;
+  email?: string;
+  groups?: string[];
+  logoutUrl?: string;
+  loginUrl?: string;
+  error?: string;
+  passwordChangeSupported: boolean;
+}
+
+/** Typed payload from POST /api/v1/auth/logout. */
+export interface AuthLogoutResponse {
+  ok: boolean;
+  redirectUrl?: string;
+  error?: string;
+}
+
 export type MihomoMode = "rule" | "global" | "direct";
 
 export type VendorId =
@@ -118,6 +320,9 @@ export interface ClientDevice {
   historyTx?: number[];
   policy: ProxyPolicy;
   internetPaused?: boolean;
+  familyProtected?: boolean;
+  haName?: string;
+  haRoom?: string;
   scheduleEnabled?: boolean;
   scheduleWindow?: string;
   topApps: Array<{ appId: string; mb: number }>;
@@ -183,26 +388,32 @@ export interface HardwareUSBDevice {
   writeMBs?: number;
 }
 
-interface USBSlot {
+export interface USBSlot {
   portLabel: string;
   state: "connected" | "empty" | "unknown";
 }
 export interface HardwareIOTelemetry {
   usb2Slots: [USBSlot, USBSlot];
   usb3Slots: [USBSlot, USBSlot];
+  /** Dynamic per-chassis USB slots (front and rear ports). */
+  usbSlots?: USBSlot[];
   usbDevices: HardwareUSBDevice[];
   hdmi: "connected" | "disconnected" | "unknown";
+  hdmi2?: "connected" | "disconnected" | "unknown";
   dp: "connected" | "disconnected" | "unknown";
   console: string;
   consoleActive?: boolean;
   diskActiveMBs?: number;
   lanPorts?: Record<string,string>;
+  bluetooth?: BluetoothAdapterTelemetry;
+  wifiAdapter?: WiFiAdapterTelemetry;
 }
 
 export interface EthernetPort {
   ratesValid?: boolean;
   id: string;
-  role: "WAN1" | "WAN2" | "LAN" | "MGMT";
+  nicName?: string;
+  role: "WAN1" | "WAN2" | "LAN" | "MGMT" | "UPLINK";
   label: string;
   connectedTo?: string;
   zone: SecurityZoneId;
@@ -352,12 +563,18 @@ export interface StorageDrive {
   model: string;
   busType: "Built-in" | "External";
   interface: "M.2 NVMe" | "Internal SATA 3.0" | "USB 3.0 (nofail)";
+  smartId?: string;
+  physicalDev?: string;
+  driveBus?: "nvme" | "sata" | "usb";
+  backingChain?: string[];
+  system?: boolean;
   mountPoint: string;
   filesystem: string;
   role: string;
   totalGb: number;
   usedGb: number;
   tempC?: number;
+  sensorTemps?: number[];
   healthPct?: number;
   powerOnHours?: number;
   tbwTb?: number;
@@ -391,6 +608,7 @@ export interface DockerContainer {
   network: string;
   volumes: string[];
   uptime: string;
+  protection?: "" | "locked" | "guarded";
   updateAvailable?: boolean;
   logs: string[];
 }
@@ -428,6 +646,9 @@ export type SnapshotFreshness = "connecting" | "live" | "paused" | "stale";
 export interface NetworkSnapshot {
   freshness: SnapshotFreshness;
   flowsFreshness?: "live" | "stale";
+  platformMode?: PlatformMode;
+  capabilities?: PlatformCapabilities;
+  gatewayRouter?: GatewayRouterTelemetry;
   activeApps?: ActiveAppsSummary;
   sampledAt: number;
   wanRates: RateSample[];
@@ -442,6 +663,7 @@ export interface NetworkSnapshot {
     osVersion: string;
     kernelVersion: string;
     gatewayIp?: string;
+    hostIp?: string;
     uptimeSec?: number;
     cpuLoadPct?: number;
     cpuCores?: [number, number, number, number];
@@ -450,13 +672,16 @@ export interface NetworkSnapshot {
     memUsedGb?: number;
     memTotalGb?: number;
     tempC?: number;
+    thermalSensors?: ThermalSensor[];
     fanRpm?: number;
     fan?: FanTelemetry;
     hardwareIo?: HardwareIOTelemetry;
     cpuPowerW?: number;
     powerWatts?: number;
     wanActive: "WAN1" | "WAN2";
+    wanProto?: "dhcp" | "pppoe" | "static";
     wanIp?: string;
+    wanGateway?: string;
     wanAddress?: {
       ipv6Prefix?: string;
       since: number;
@@ -472,6 +697,7 @@ export interface NetworkSnapshot {
     wan2LatencyMs?: number;
     ispName: string;
     ispDisplay?: string;
+    modemLabel?: string;
     ispAsn?: string;
     ispCarrierId?: "telecom" | "unicom" | "mobile" | "other";
     ispPeakMbps: number;
@@ -568,3 +794,5 @@ export interface NetworkSnapshot {
     history: RawSyncRun[];
   };
 }
+
+export type SystemStatus = NetworkSnapshot["router"];

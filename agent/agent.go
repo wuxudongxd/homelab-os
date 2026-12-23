@@ -15,6 +15,8 @@ import (
 	"homelab-agent/internal/config"
 	gw "homelab-agent/internal/gateway"
 	"homelab-agent/internal/guardian"
+	"homelab-agent/internal/httpx"
+	"homelab-agent/internal/platform"
 	"homelab-agent/internal/store"
 )
 
@@ -35,6 +37,7 @@ func setActiveSite(s *config.SiteConfig) {
 		s = config.Default()
 	}
 	activeSiteCfg.Store(s)
+	httpx.SetTrustedProxyMatcher(s.IsTrustedProxyIP)
 }
 
 func activeDataDir() string {
@@ -306,17 +309,26 @@ func NewAgent(cfg Config) *Agent {
 }
 
 func (a *Agent) initRuntime(cfg Config) {
+	site := a.siteConfig()
+	rt := platform.Detect(site, platform.DefaultDetectOptions(cfg.DataDir))
+	rt.InstalledHost = rt.InstalledHost || installedHost || installedRouter
+	rt.OpenWrtRouter = installedRouter && rt.IsOpenWrt()
+	setActivePlatformRuntime(rt)
+
+	isHost := rt.InstalledHost || installedRouter
+	isPrimaryDataDir := sameCleanPath(cfg.DataDir, routerDataDir) || sameCleanPath(cfg.DataDir, site.RouterDataDirPath())
+
 	dbb := dbBridge{a}
 	dbb.initSQLiteStore(cfg.DataDir)
 	sqlitePrimary := a.sub.db != nil
 	a.sub.traffic = NewTrafficCollectorWithMode(cfg.DataDir, sqlitePrimary)
 	a.sub.audit = NewClientAuditStoreWithMode(cfg.DataDir, sqlitePrimary)
 	dbb.wireSQLiteHooks()
-	a.sub.health = NewHealthHistory(cfg.DataDir, cfg.DataDir == routerDataDir && installedRouter)
+	a.sub.health = NewHealthHistory(cfg.DataDir, isPrimaryDataDir && isHost)
 	a.sub.notify = newNotifier(notifyPath(cfg.DataDir))
 	a.sub.bluetooth.aliasPath = dataFile(cfg.DataDir, "bluetooth-aliases.json")
-	if installedRouter && cfg.DataDir == routerDataDir {
-		a.sub.bluetooth.haDir = a.siteConfig().HAStorageDir()
+	if isHost && isPrimaryDataDir {
+		a.sub.bluetooth.haDir = site.HAStorageDir()
 	}
 	a.life.ctx, a.life.cancel = context.WithCancel(context.Background())
 	(opsBridge{a}).startAuditWorker()
@@ -325,18 +337,25 @@ func (a *Agent) initRuntime(cfg Config) {
 			"path": path,
 		})
 	}
-	_ = a.sub.auth.currentConfig(time.Now())
+	if site.EffectiveAuthMode() != "authelia" {
+		_ = a.sub.auth.currentConfig(time.Now())
+	}
+	initMiWiFiRuntime(site, cfg.DataDir)
 	a.sub.autopilot.onEvent = (auditRoutes{a}).auditAutopilot
 	a.loadAliases()
 	a.clients.clientModels = loadClientModels(cfg.DataDir)
 	a.restoreRates()
-	a.sub.fan.RestorePersisted()
-	(opsBridge{a}).recoverPendingNikkiRollback()
+	if rt.IsOpenWrt() {
+		a.sub.fan.RestorePersisted()
+		(opsBridge{a}).recoverPendingNikkiRollback()
+	}
 	a.life.kernelVersion = readTrim("/proc/sys/kernel/osrelease")
-	a.life.osVersion = ""
-	for _, line := range strings.Split(readTrim("/etc/openwrt_release"), "\n") {
-		if desc, ok := strings.CutPrefix(line, "DISTRIB_DESCRIPTION="); ok {
-			a.life.osVersion = strings.Trim(desc, `"' `)
+	a.life.osVersion = rt.OSVersion
+	if a.life.osVersion == "" {
+		for _, line := range strings.Split(readTrim("/etc/openwrt_release"), "\n") {
+			if desc, ok := strings.CutPrefix(line, "DISTRIB_DESCRIPTION="); ok {
+				a.life.osVersion = strings.Trim(desc, `"' `)
+			}
 		}
 	}
 	// Seed the IP maps before either collector starts. No shell commands are
@@ -350,6 +369,9 @@ func (a *Agent) initRuntime(cfg Config) {
 }
 
 func (a *Agent) startBackgroundWorkers() {
+	rt := activePlatformRuntime()
+	site := a.siteConfig()
+	isPrimaryDataDir := sameCleanPath(a.life.cfg.DataDir, routerDataDir) || sameCleanPath(a.life.cfg.DataDir, site.RouterDataDirPath())
 	dbb := dbBridge{a}
 	if a.sub.db != nil {
 		a.startWorker(func() { dbb.migrateLegacyToSQLite(a.life.ctx) })
@@ -357,16 +379,20 @@ func (a *Agent) startBackgroundWorkers() {
 		a.startWorker(func() { dbb.refreshClientSparklinesLoop(a.life.ctx) })
 	}
 	a.startWorker(func() { a.sub.notify.run(a.life.ctx) })
-	if installedRouter {
+	if installedRouter && rt.IsOpenWrt() {
 		a.startWorker(func() { (opsBridge{a}).listenForRestores(guardian.RestoreSocket) })
 		a.startWorker(func() { a.sub.policy6.runReconciler(a.life.ctx) })
 	}
 	a.startWorker(a.portSampler)
 	a.startWorker(a.backgroundProber)
 	a.startWorker(a.wanProber)
-	a.startWorker(a.fanGuardWorker)
-	a.startWorker((gatewayBridge{a}).watchWANAddresses)
-	if a.life.cfg.DataDir == routerDataDir {
+	if rt.IsOpenWrt() || a.sub.fan.Read().Available {
+		a.startWorker(a.fanGuardWorker)
+	}
+	if rt.IsOpenWrt() {
+		a.startWorker((gatewayBridge{a}).watchWANAddresses)
+	}
+	if isPrimaryDataDir {
 		a.startWorker(func() { a.sub.traffic.watchCountryDB(a.life.ctx) })
 	}
 	a.startWorker(func() { a.sub.traffic.Run(a.life.ctx, a) })

@@ -264,6 +264,7 @@ type ConntrackDeps struct {
 	Scan       func(ctx context.Context, fresh bool) (*ConntrackSnapshot, error)
 	LocalAddrs func() map[string]bool
 	LookupName func(ips []string) map[string]string
+	Scope      string
 }
 
 func HandleConntrack(w http.ResponseWriter, r *http.Request, d ConntrackDeps) {
@@ -318,6 +319,9 @@ func HandleConntrack(w http.ResponseWriter, r *http.Request, d ConntrackDeps) {
 		}
 	}
 	out := map[string]any{"total": len(table.Offsets), "matched": len(index), "page": page, "size": size, "rows": rows}
+	if d.Scope != "" {
+		out["scope"] = d.Scope
+	}
 	if table.Partial {
 		out["partial"] = true
 	}

@@ -3,15 +3,36 @@ package main
 import (
 	"fmt"
 	"homelab-agent/internal/config"
+	"homelab-agent/internal/platform"
 	"homelab-agent/internal/sysx"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 )
 
-var installedRouter bool // immutable after startup
+var (
+	installedRouter   bool // immutable after startup; true ONLY on installed OpenWrt router
+	installedHost     bool // immutable after startup; true on installed OpenWrt OR fnOS host
+	activePlatformVal atomic.Pointer[platform.Runtime]
+)
+
+func activePlatformRuntime() platform.Runtime {
+	if rt := activePlatformVal.Load(); rt != nil {
+		return *rt
+	}
+	rt := platform.Detect(activeSite(), platform.DefaultDetectOptions(activeDataDir()))
+	rt.InstalledHost = rt.InstalledHost || installedHost || installedRouter
+	rt.OpenWrtRouter = installedRouter && rt.IsOpenWrt()
+	return rt
+}
+
+func setActivePlatformRuntime(rt platform.Runtime) {
+	copyRT := rt
+	activePlatformVal.Store(&copyRT)
+}
 
 var routerDataDir = "/var/lib/homelab-agent"
 
@@ -120,10 +141,34 @@ func prepareRouter(cfg Config) error {
 	if primaryMount := routerStorageMountForSite(site, cfg.DataDir); primaryMount != "" && !routerMountedPathsFn()[filepath.Clean(primaryMount)] {
 		return fmt.Errorf("primary storage %s not mounted, refusing to write to the system partition", primaryMount)
 	}
+	rt := platform.Detect(site, platform.DetectOptions{
+		GOOS:           routerGOOS,
+		EnvMode:        os.Getenv("HOMELAB_PLATFORM_MODE"),
+		EnvRouterMode:  os.Getenv("HOMELAB_ROUTER_MODE"),
+		ExecutablePath: exe,
+		DataDir:        cfg.DataDir,
+		OpenWrtRelease: routerOpenWrtRelease,
+	})
+	if rt.IsFNOS() {
+		// On fnOS/Debian systemd owns the cgroup v2 hierarchy; never mutate /sys/fs/cgroup directly.
+		installedHost = true
+		installedRouter = false
+		rt.InstalledHost = true
+		rt.OpenWrtRouter = false
+		setActivePlatformRuntime(rt)
+		if os.Getenv("GOMAXPROCS") == "" {
+			routerSetMaxProcs(2)
+		}
+		return nil
+	}
 	if err := routerEnterBudgetFn(routerCgroupBudgetDir, os.Getpid()); err != nil {
 		return err
 	}
 	installedRouter = true
+	installedHost = true
+	rt.InstalledHost = true
+	rt.OpenWrtRouter = true
+	setActivePlatformRuntime(rt)
 	if os.Getenv("GOMAXPROCS") == "" {
 		routerSetMaxProcs(2)
 	}

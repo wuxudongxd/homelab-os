@@ -13,13 +13,27 @@ export interface HdIdleSummary {
 }
 
 export function isSystemOverlayDrive(d: StorageDrive): boolean {
+  if (d.system) return true;
   const hay = `${d.id} ${d.name} ${d.mountPoint}`.toLowerCase();
   return hay.includes("overlay") || hay.includes("系统") || d.mountPoint === "/" || d.mountPoint === "/overlay";
 }
 
-export function getDriveRootKey(d: StorageDrive): "nvme" | "sata" {
-  const isSata = d.interface.toLowerCase().includes("sata") || d.mountPoint.includes("sata");
-  return isSata ? "sata" : "nvme";
+export function isNvmeDrive(d: StorageDrive): boolean {
+  if (d.driveBus === "nvme") return true;
+  if (d.driveBus === "sata" || d.driveBus === "usb") return false;
+  const iface = d.interface.toLowerCase();
+  if (iface.includes("nvme") || iface.includes("pcie")) return true;
+  if (iface.includes("sata") || d.mountPoint.toLowerCase().includes("sata") || d.id === "sata") return false;
+  return true;
+}
+
+export function getDriveRootKey(d: StorageDrive): string {
+  if (d.id === "nvme" || d.id === "sata") return d.id;
+  if (d.mountPoint === "/mnt/nvme") return "nvme";
+  if (d.mountPoint === "/mnt/sata") return "sata";
+  if (d.smartId && d.smartId.trim()) return d.smartId.trim();
+  if (d.id && d.id.trim()) return d.id.trim();
+  return isNvmeDrive(d) ? "nvme" : "sata";
 }
 
 export function fmtDiskPeak(mbs: number | undefined | null): string {
@@ -239,18 +253,18 @@ export function MobileDriveSelector({
   onDoubleOpen,
 }: {
   drives: StorageDrive[];
-  activeRoot: "nvme" | "sata";
-  onSelect: (root: "nvme" | "sata") => void;
+  activeRoot: string;
+  onSelect: (root: string) => void;
   onDoubleOpen?: (d: StorageDrive) => void;
 }) {
   return (
     <div className="grid grid-cols-2 gap-2.5 md:hidden">
-      {drives.map((d, idx) => {
+      {drives.map((d) => {
         const pct = d.totalGb > 0 ? Math.min(100, +((d.usedGb / d.totalGb) * 100).toFixed(1)) : 0;
         const isStandby = d.state === "standby";
         const rootKey = getDriveRootKey(d);
         const isSelected = activeRoot === rootKey;
-        const isNvme = d.interface.toLowerCase().includes("nvme") || idx === 0;
+        const isNvme = isNvmeDrive(d);
         const shortUsed = fmtGb(d.usedGb);
         const shortTotal = fmtGb(d.totalGb);
         const shortModel = shortenDriveModel(d.model) || d.mountPoint || d.interface;
@@ -297,7 +311,7 @@ export function MobileDriveSelector({
 
             <div className="min-w-0">
               <div className={`truncate text-[length:var(--u5-fs-base)] font-semibold leading-tight ${isSelected ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink)]"}`}>
-                {isNvme ? "NVMe M.2" : 'SATA 2.5"'}
+                {d.name || (isNvme ? "NVMe M.2" : 'SATA 2.5"')}
               </div>
               <div className="u5-mono mt-0.5 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]" title={d.model || d.mountPoint || d.interface}>
                 {shortModel}
@@ -345,10 +359,10 @@ export function DesktopDriveBayGrid({
   onOpenDriveFiles,
 }: {
   drives: StorageDrive[];
-  usageRoot: "nvme" | "sata";
+  usageRoot: string;
   diskIoHistory: Record<string, { r: Array<number | undefined>; w: Array<number | undefined> }>;
   hdIdle: HdIdleSummary | null;
-  onSelectUsageRoot: (root: "nvme" | "sata") => void;
+  onSelectUsageRoot: (root: string) => void;
   onOpenDriveFiles: (d: StorageDrive) => void;
 }) {
   return (
@@ -359,8 +373,9 @@ export function DesktopDriveBayGrid({
         const hist = diskIoHistory[d.id] ?? { r: [], w: [] };
         const rootKey = getDriveRootKey(d);
         const isActiveUsage = usageRoot === rootKey;
-        const isNvme = d.interface.toLowerCase().includes("nvme") || idx === 0;
+        const isNvme = isNvmeDrive(d);
         const slotLabel = isNvme ? tr("槽位 {0} / NVMe M.2", idx + 1) : tr("槽位 {0} / SATA 2.5\"", idx + 1);
+        const displayTitle = d.name && !/^(nvme|sata)$/i.test(d.name) ? `${d.name} / ${isNvme ? "NVMe M.2" : 'SATA 2.5"'}` : slotLabel;
         return (
           <div
             key={d.id}
@@ -377,7 +392,7 @@ export function DesktopDriveBayGrid({
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className={`truncate text-[length:var(--u5-fs-base)] font-semibold ${isActiveUsage ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink)]"}`}>
-                    {slotLabel}
+                    {displayTitle}
                   </span>
                   <DriveActivityLeds readMBs={d.readMBs} writeMBs={d.writeMBs} sleeping={isStandby} />
                   <span
@@ -476,8 +491,8 @@ export function DesktopDriveSlimSwitcher({
   onSelectFileRoot,
 }: {
   drives: StorageDrive[];
-  fileRoot: "nvme" | "sata";
-  onSelectFileRoot: (root: "nvme" | "sata") => void;
+  fileRoot: string;
+  onSelectFileRoot: (root: string) => void;
 }) {
   return (
     <div className="hidden grid-cols-2 gap-3 md:grid">
@@ -486,7 +501,9 @@ export function DesktopDriveSlimSwitcher({
         const isStandby = d.state === "standby";
         const rootKey = getDriveRootKey(d);
         const isSelected = fileRoot === rootKey;
-        const isNvme = d.interface.toLowerCase().includes("nvme") || idx === 0;
+        const isNvme = isNvmeDrive(d);
+        const slotLabel = isNvme ? tr("槽位 {0} / NVMe M.2", idx + 1) : tr("槽位 {0} / SATA 2.5\"", idx + 1);
+        const displayTitle = d.name && !/^(nvme|sata)$/i.test(d.name) ? `${d.name} / ${isNvme ? "NVMe M.2" : 'SATA 2.5"'}` : slotLabel;
         return (
           <button
             key={d.id}
@@ -514,7 +531,7 @@ export function DesktopDriveSlimSwitcher({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className={`truncate text-[length:var(--u5-fs-base)] font-semibold ${isSelected ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink)]"}`}>
-                    {isNvme ? tr("槽位 1 / NVMe M.2") : tr("槽位 2 / SATA 2.5\"")}
+                    {displayTitle}
                   </span>
                   <DriveActivityLeds readMBs={d.readMBs} writeMBs={d.writeMBs} sleeping={isStandby} />
                   <span

@@ -224,6 +224,7 @@ test("ARCH10: zero dead CSS classes in global stylesheets", () => {
     "src/styles/tools.css",
     "src/styles/control.css",
     "src/components/n150.css",
+    "src/components/eq13/eq13.css",
     "src/components/v5/device-policy.css",
   ]) {
     const s = fs.readFileSync(path.join(root, rel), "utf8");
@@ -254,6 +255,10 @@ test("ARCH11: zero Tailwind palette bypasses, zero bg-gradient-*, zero default r
     "components/N150ChassisTwin.tsx",
     "components/N150Defs.tsx",
     "components/N150ExplodedView.tsx",
+    "components/eq13/EQ13Defs.tsx",
+    "components/eq13/EQ13Chassis.tsx",
+    "components/eq13/EQ13ExplodedView.tsx",
+    "components/eq13/EQ13ExplodedLayers.tsx",
     "components/v5/DomainBrandIcon.tsx",
     "components/v5/primitives/Charts.tsx",
     "data/ouiDatabase.ts",

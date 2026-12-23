@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"homelab-agent/internal/config"
 	"homelab-agent/internal/httpx"
 )
 
@@ -20,25 +21,29 @@ var (
 	ContainerIDRE = regexp.MustCompile("^[a-f0-9]{12,64}$")
 )
 
-// Protection classifies safety restrictions for a container name.
-// locked: the console's own entry point (stop/restart refused).
+// Protection classifies safety restrictions for a container name using neutral defaults.
+// locked: the console's own entry point (stop/restart/remove refused).
 // guarded: household services (stop/restart need a server-issued confirmation).
 func Protection(name string) string {
-	switch name {
-	case "caddy-tls":
-		return "locked"
-	case "home-assistant", "go2rtc":
-		return "guarded"
-	}
-	return ""
+	return ProtectionForSite(nil, name)
+}
+
+// ProtectionForSite classifies safety restrictions using site.DockerProtection merged with defaults.
+func ProtectionForSite(site *config.SiteConfig, name string) string {
+	return site.DockerContainerProtection(name)
 }
 
 // ActionGuard returns a non-zero HTTP status and reason when a container action must not proceed.
 func ActionGuard(r *http.Request, name, action string, confirmed func(r *http.Request, op, target string) bool) (int, string) {
+	return ActionGuardForSite(r, nil, name, action, confirmed)
+}
+
+// ActionGuardForSite enforces server-side locked/guarded lifecycle protection from site.json.
+func ActionGuardForSite(r *http.Request, site *config.SiteConfig, name, action string, confirmed func(r *http.Request, op, target string) bool) (int, string) {
 	if action == "start" {
 		return 0, ""
 	}
-	switch Protection(name) {
+	switch ProtectionForSite(site, name) {
 	case "locked":
 		return http.StatusForbidden, "管理入口受保护"
 	case "guarded":
@@ -51,15 +56,23 @@ func ActionGuard(r *http.Request, name, action string, confirmed func(r *http.Re
 
 // AuditAction records a manual container lifecycle action and notes it to avoid duplicate alerts.
 func AuditAction(r *http.Request, name, action string, status int, noteAction func(string), recordAudit AuditFunc) {
+	AuditActionForSite(r, nil, name, action, status, noteAction, recordAudit)
+}
+
+// AuditActionForSite records a container lifecycle action using site-configured protection levels.
+func AuditActionForSite(r *http.Request, site *config.SiteConfig, name, action string, status int, noteAction func(string), recordAudit AuditFunc) {
 	if noteAction != nil {
 		noteAction(name)
 	}
 	if recordAudit == nil {
 		return
 	}
-	verb := map[string]string{"start": "启动", "stop": "停止", "restart": "重启"}[action]
+	verb := map[string]string{"start": "启动", "stop": "停止", "restart": "重启", "remove": "移除"}[action]
+	if verb == "" {
+		verb = action
+	}
 	level, summary := "notice", verb+"容器 "+name
-	if Protection(name) != "" && action != "start" {
+	if ProtectionForSite(site, name) != "" && action != "start" {
 		level = "warn"
 	}
 	if status >= 400 {
@@ -96,6 +109,11 @@ func EnvKeys(env []string) []string {
 
 // HandleInspect returns sanitized container metadata without exposing environment variable values.
 func HandleInspect(w http.ResponseWriter, r *http.Request, client *http.Client) {
+	HandleInspectForSite(w, r, client, nil)
+}
+
+// HandleInspectForSite returns sanitized container metadata using site-configured protection levels.
+func HandleInspectForSite(w http.ResponseWriter, r *http.Request, client *http.Client, site *config.SiteConfig) {
 	if r.Method != http.MethodGet {
 		httpx.WriteAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return
@@ -124,7 +142,7 @@ func HandleInspect(w http.ResponseWriter, r *http.Request, client *http.Client) 
 		return
 	}
 	out := map[string]any{
-		"name": who.Name, "protection": Protection(who.Name), "envKeys": EnvKeys(item.Config.Env),
+		"name": who.Name, "protection": ProtectionForSite(site, who.Name), "envKeys": EnvKeys(item.Config.Env),
 		"restartPolicy": item.HostConfig.RestartPolicy.Name, "restartCount": item.RestartCount,
 		"startedAt": item.State.StartedAt, "privileged": item.HostConfig.Privileged,
 	}

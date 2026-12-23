@@ -128,7 +128,7 @@ function describe(row: TimelineRow, names: Names): { title: ReactNode; sub: Reac
   const device = names.device(e);
   return {
     title: <>{audit?.summary}{row.kind === "repeat" && <span className="tl-weak"> {tr("{0} 次", row.entries.length)}</span>}</>,
-    sub: [device ? names.name(e) : "", audit?.fields?.reason].filter(Boolean).join(" / ") || FILTERS.find((f) => f.id === row.group)?.label,
+    sub: [device ? names.name(e) : "", audit?.fields?.user, audit?.fields?.reason].filter(Boolean).join(" / ") || FILTERS.find((f) => f.id === row.group)?.label,
   };
 }
 
@@ -199,7 +199,9 @@ function cellsOf(row: TimelineRow, names: Names): Cells {
     <>
       {change && <span className="text-[var(--u5-ink)]">{change}</span>}
       {change && f.reason ? <span className="tl-dim">{"  "}{f.reason}</span> : f.reason}
-      {!change && !f.reason && f.path && <span className="tl-dim">{[f.client, f.path, f.status].filter(Boolean).join("  ")}</span>}
+      {!change && !f.reason && (f.path || f.user) && (
+        <span className="tl-dim">{[f.user, f.client, f.path, f.status].filter(Boolean).join("  ")}</span>
+      )}
     </>
   );
   return device

@@ -319,4 +319,127 @@ func TestNilSiteConfigSafe(t *testing.T) {
 	if s.RescueAddr() != "127.0.0.1:4443" || s.SpeedNodeDisplayLabel() != DefaultSpeedNodeLabel {
 		t.Fatal("nil receiver fallback failed")
 	}
+	if s.EffectivePlatformMode() != "" || s.IsFNOS() || s.EffectiveAuthMode() != DefaultAuthMode ||
+		s.AuthProxySecretEnv() != DefaultAuthProxySecretEnv || s.LANInterfaceName() != "br-lan" ||
+		s.HostLANIP() != "" || s.IsTrustedProxyIP(net.ParseIP("198.51.100.2")) ||
+		!s.IsTrustedProxyIP(net.ParseIP("127.0.0.1")) || s.MiWiFiUsername() != DefaultMiWiFiUsername ||
+		s.MiWiFiPasswordEnv() != DefaultMiWiFiPasswordEnv || s.MiWiFiPollIntervalSec() != DefaultMiWiFiPollIntervalSec ||
+		s.MiWiFiWanRatePollSec() != DefaultMiWiFiWanRatePollSec {
+		t.Fatal("nil receiver platform helpers returned unexpected defaults")
+	}
+	if _, ok := s.SystemdServiceByID("docker"); ok {
+		t.Fatal("nil receiver SystemdServiceByID must return false")
+	}
+}
+
+func TestPlatformExtensionsAndTrustedProxyConfig(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{
+		"platformMode": "fnos-linux",
+		"hostName": "Test-NAS",
+		"routerLabel": "Test Main Router",
+		"gatewayIp": "192.0.2.1",
+		"hostIp": "192.0.2.201",
+		"lanSubnet": "192.0.2.0/24",
+		"lanInterface": "eth-ovs0",
+		"modemLabel": "  Fiber ONT  ",
+		"allowedHosts": ["console.example.invalid"],
+		"trustedProxyIps": ["198.51.100.2/32", "203.0.113.10"],
+		"auth": {
+			"mode": "authelia",
+			"autheliaLogoutUrl": "https://auth.example.invalid/logout",
+			"requiredGroups": ["admins", " "],
+			"proxySecretEnv": "CUSTOM_PROXY_SECRET"
+		},
+		"miwifi": {
+			"enabled": true,
+			"baseUrl": "http://192.0.2.1/",
+			"username": "admin",
+			"routerName": "MainRouter",
+			"routerModel": "Router 2.5G",
+			"pollIntervalSec": 6,
+			"wanRatePollSec": 2
+		},
+		"mihomo": {
+			"baseUrl": "http://127.0.0.1:9090/",
+			"configPath": "/srv/mihomo/config.yaml",
+			"mixedProxyUrl": "http://127.0.0.1:7890",
+			"containerName": "mihomo"
+		},
+		"caddyfilePath": "/srv/gateway/Caddyfile",
+		"tailscaleContainer": "gateway-ts",
+		"dockerProtection": {
+			"locked": ["gateway-caddy", "gateway-auth"],
+			"guarded": ["homeassistant", "mihomo"]
+		},
+		"physicalPorts": [
+			{"id": "enp1s0", "label": "LAN 1", "role": "lan"},
+			{"id": "enp2s0", "label": "LAN 2", "role": "uplink", "connectedTo": "MainRouter"}
+		],
+		"storageVolumes": [
+			{"id": "vol1", "label": "Volume 1", "mount": "/vol1", "filesystem": "btrfs"},
+			{"id": "sys", "smartId": "vol1", "label": "System", "mount": "/", "system": true}
+		],
+		"driveRoots": [
+			{"key": "vol1", "label": "Vol 1", "path": "/vol1/1000", "mountPoint": "/vol1", "requireMount": true, "protectedPaths": ["/Docker/", ".@#local"]}
+		],
+		"systemdServices": [
+			{"unit": "smbd.service", "id": "smbd", "name": "Samba", "allowRestart": true, "allowStop": false}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "site.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Load(dir)
+	if cfg.IsCorrupt() {
+		t.Fatalf("valid fnos site.json marked corrupt: %s", cfg.CorruptReason)
+	}
+	if !cfg.IsFNOS() || cfg.EffectivePlatformMode() != "fnos-linux" {
+		t.Fatalf("unexpected platformMode: %q", cfg.EffectivePlatformMode())
+	}
+	if cfg.HostLANIP() != "192.0.2.201" || cfg.LANInterfaceName() != "eth-ovs0" || cfg.ModemLabel != "Fiber ONT" {
+		t.Fatalf("unexpected host/lan/modem: %q / %q / %q", cfg.HostLANIP(), cfg.LANInterfaceName(), cfg.ModemLabel)
+	}
+	// In fnos-linux, direct HostIP and GatewayIP must NOT be auto-added to AllowedHosts.
+	if cfg.IsAllowedHost("192.0.2.201") || cfg.IsAllowedHost("192.0.2.1") {
+		t.Fatal("fnos-linux must not auto-allow HostIP or GatewayIP unless explicitly in allowedHosts")
+	}
+	if !cfg.IsAllowedHost("console.example.invalid") || !cfg.IsAllowedHost("127.0.0.1") {
+		t.Fatal("explicit allowedHost and loopback must be permitted")
+	}
+	// Trusted proxy peer validation (loopback + explicit CIDR/IP only).
+	for _, okIP := range []string{"127.0.0.1", "::1", "198.51.100.2", "203.0.113.10"} {
+		if !cfg.IsTrustedProxyIP(net.ParseIP(okIP)) {
+			t.Fatalf("expected %s to be trusted proxy IP", okIP)
+		}
+	}
+	for _, badIP := range []string{"198.51.100.3", "192.0.2.50", "203.0.113.11"} {
+		if cfg.IsTrustedProxyIP(net.ParseIP(badIP)) {
+			t.Fatalf("expected %s to be rejected as untrusted proxy IP", badIP)
+		}
+	}
+	if cfg.EffectiveAuthMode() != "authelia" || cfg.AuthProxySecretEnv() != "CUSTOM_PROXY_SECRET" || len(cfg.Auth.RequiredGroups) != 1 || cfg.Auth.RequiredGroups[0] != "admins" {
+		t.Fatalf("unexpected auth config: %+v", cfg.Auth)
+	}
+	if cfg.MiWiFi.BaseURL != "http://192.0.2.1" || cfg.Mihomo.BaseURL != "http://127.0.0.1:9090" {
+		t.Fatalf("trailing slashes must be trimmed: miwifi=%q mihomo=%q", cfg.MiWiFi.BaseURL, cfg.Mihomo.BaseURL)
+	}
+	if cfg.DockerContainerProtection("/gateway-caddy") != "locked" || cfg.DockerContainerProtection("homeassistant") != "guarded" || cfg.DockerContainerProtection("caddy-tls") != "locked" || cfg.DockerContainerProtection("unknown") != "" {
+		t.Fatal("docker protection lookup mismatch")
+	}
+	if len(cfg.PhysicalPorts) != 2 || cfg.PhysicalPorts[1].Role != "UPLINK" {
+		t.Fatalf("physical port role normalization failed: %+v", cfg.PhysicalPorts)
+	}
+	if len(cfg.StorageVolumes) != 2 || cfg.StorageVolumes[0].SmartID != "vol1" || cfg.StorageVolumes[1].SmartID != "vol1" {
+		t.Fatalf("storage volume smartId default failed: %+v", cfg.StorageVolumes)
+	}
+	if len(cfg.DriveRoots) != 1 || cfg.DriveRoots[0].EffectiveMountPoint() != "/vol1" || len(cfg.DriveRoots[0].ProtectedPaths) != 2 || cfg.DriveRoots[0].ProtectedPaths[0] != "Docker" {
+		t.Fatalf("drive root normalization failed: %+v", cfg.DriveRoots)
+	}
+	if (DriveRoot{Path: "/mnt/data"}).EffectiveMountPoint() != "/mnt/data" {
+		t.Fatal("EffectiveMountPoint must fall back to Path when MountPoint is empty")
+	}
+	if svc, ok := cfg.SystemdServiceByID("smbd"); !ok || !svc.AllowRestart || svc.AllowStop {
+		t.Fatalf("SystemdServiceByID lookup failed: %+v %v", svc, ok)
+	}
 }

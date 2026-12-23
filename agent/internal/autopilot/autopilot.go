@@ -231,6 +231,7 @@ type Deps struct {
 	OnEvent             func(DecisionEvent) // must not block; called with e.mu held
 	Prober              Prober
 	SpeedTestGroup      string // reserved for manual speed tests, never touched
+	MihomoConfigPath    string // optional override for /etc/nikki/run/config.yaml
 }
 
 // ==================== PURE HYSTERESIS EVALUATOR ====================

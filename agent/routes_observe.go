@@ -19,6 +19,9 @@ import (
 // overview does not render that row.
 var (
 	observeCakeStatus = func(a *Agent) any {
+		if isFNOSPlatform(a.siteConfig()) {
+			return nil
+		}
 		a.cache.mu.RLock()
 		sqm, ok := a.cache.sqmState, a.cache.sqmState.Iface != ""
 		a.cache.mu.RUnlock()
@@ -34,7 +37,7 @@ var (
 		return map[string]any{"mode": "both", "upKbps": sqm.UpKbps}
 	}
 	observeActiveControls = func(a *Agent) any {
-		if a.sub.ctl == nil || a.sub.ctl.run == nil {
+		if a.sub.ctl == nil || (a.sub.ctl.run == nil && a.sub.ctl.Backend == nil) {
 			return nil
 		}
 		a.sub.ctl.mu.Lock()
@@ -57,7 +60,7 @@ type observeHandler struct {
 
 func (r observeRoutes) register(mux *http.ServeMux) {
 	a := r.a
-	router := a.life.cfg.DataDir == routerDataDir && installedRouter
+	router := a.life.cfg.DataDir == routerDataDir && installedRouter && !isFNOSPlatform(a.siteConfig())
 	health := a.sub.health
 	if health == nil {
 		health = NewHealthHistory(a.life.cfg.DataDir, router)
@@ -153,6 +156,10 @@ func (h *observeHandler) handleExposure(w http.ResponseWriter, r *http.Request) 
 
 func (h *observeHandler) handleDHCPLedger(w http.ResponseWriter, r *http.Request) {
 	gb := gatewayBridge{h.agent}
+	if isFNOSPlatform(h.agent.siteConfig()) {
+		writeJSON(w, gb.readLedger(r.Context(), nil, false, true))
+		return
+	}
 	secs, err := gb.inventoryUCI(r.Context(), "dhcp")
 	writeJSON(w, gb.readLedger(r.Context(), secs, err == nil, true))
 }
@@ -238,6 +245,10 @@ func (h *observeHandler) handleOverview(w http.ResponseWriter, r *http.Request) 
 
 func (h *observeHandler) handleDNSQueries(w http.ResponseWriter, r *http.Request) {
 	a := h.agent
+	if isFNOSPlatform(a.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主机平台不运行全局 dnsmasq 查询流")
+		return
+	}
 	if a.sub.traffic == nil || a.sub.traffic.direct == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "unavailable")
 		return
@@ -342,6 +353,10 @@ func mixinRewriteUserMsg(err error) (string, bool) {
 }
 
 func (h *observeHandler) handleDNSRewrites(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(h.agent.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持本地 DNS 改写")
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		entries, pending, err := h.rewrites.View()
@@ -418,6 +433,10 @@ func (h *observeHandler) handleDNSRewritesPost(w http.ResponseWriter, r *http.Re
 
 func (h *observeHandler) handleNikkiDNSRewrites(w http.ResponseWriter, r *http.Request) {
 	a := h.agent
+	if isFNOSPlatform(a.siteConfig()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持同步 DNS 改写至 Nikki mixin")
+		return
+	}
 	if r.Method != http.MethodPost {
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return

@@ -25,6 +25,8 @@ import { DnsObservePanel } from "../../components/observe/DnsObservePanel";
 import { errorText, getJSON, postJSON } from "../../components/tools/toolsApi";
 import { CapsuleSeg, OutlineSeg } from "../../components/v5/UniFiPrimitives";
 import { PRODUCT } from "../../lib/version";
+import { isFnosMode, resolveCapabilities } from "../../engine/capabilities.ts";
+import { useAuthSession } from "../../context/AuthContext";
 import { LanguageSetting } from "./LanguageSetting";
 import { fmtKernel, type OtaStatus, type SettingKey } from "./SettingsNavConfig";
 
@@ -241,11 +243,19 @@ export function SettingsSectionBody({
   systemBackupSlot,
   systemMaintenanceSlot,
 }: SettingsSectionBodyProps) {
+  const caps = resolveCapabilities(snap);
+  const fnos = isFnosMode(caps);
+  const { authInfo, logout } = useAuthSession();
   const [ota, setOta] = useState<OtaStatus | null>(null);
   const [checkingOta, setCheckingOta] = useState(false);
-  useDeferPageUpdate(checkingOta);
+  const [loggingOut, setLoggingOut] = useState(false);
+  useDeferPageUpdate(checkingOta || loggingOut);
 
   useEffect(() => {
+    if (!caps.otaCheck) {
+      setOta(null);
+      return;
+    }
     const ctrl = new AbortController();
     getJSON<OtaStatus>("/api/v1/system/ota", ctrl.signal)
       .then((res) => {
@@ -260,7 +270,7 @@ export function SettingsSectionBody({
         }
       });
     return () => ctrl.abort();
-  }, []);
+  }, [caps.otaCheck]);
 
   const checkOta = async () => {
     if (checkingOta) return;
@@ -282,28 +292,31 @@ export function SettingsSectionBody({
   }
 
   if (active === "wan") {
+    const isDhcpWan = snap.router.wanProto === "dhcp" || snap.router.wanProto === "static";
     return (
       <>
         <section className="u5-m-card flex flex-col gap-4 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="u5-sec-title">{tr("外网宽带")}</span>
-            <button
-              type="button"
-              disabled={busyKey === "wan"}
-              onClick={onWanReconnect}
-              className={`u5-btn ${armedKey === "wan" ? "u5-btn-danger" : "u5-btn-secondary"}`}
-            >
-              <RefreshCw size={13} className={busyKey === "wan" ? "animate-spin" : ""} />
-              <span>{armedKey === "wan" ? tr("确认重拨") : tr("PPPoE 重拨")}</span>
-            </button>
+            {caps.wanReconnect && (
+              <button
+                type="button"
+                disabled={busyKey === "wan"}
+                onClick={onWanReconnect}
+                className={`u5-btn ${armedKey === "wan" ? "u5-btn-danger" : "u5-btn-secondary"}`}
+              >
+                <RefreshCw size={13} className={busyKey === "wan" ? "animate-spin" : ""} />
+                <span>{armedKey === "wan" ? tr("确认重拨") : tr("PPPoE 重拨")}</span>
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-1 gap-x-8 gap-y-2.5 py-1 text-[length:var(--u5-fs-sm)] sm:grid-cols-2">
             <div className="flex justify-between">
               <span className="text-[var(--u5-ink-3)]">{tr("运营商线路")}</span>
-              <span className="font-medium text-[var(--u5-ink)]">{snap.router.ispDisplay || snap.router.ispName}</span>
+              <span className="font-medium text-[var(--u5-ink)]">{snap.router.ispDisplay || snap.router.ispName || "—"}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[var(--u5-ink-3)]">{tr("公网 IPv4")}</span>
+              <span className="text-[var(--u5-ink-3)]">{isDhcpWan ? tr("WAN IPv4") : tr("公网 IPv4")}</span>
               <span className="u5-mono font-medium text-[var(--u5-ink)]">{snap.router.wanIp || "—"}</span>
             </div>
             <div className="flex flex-col justify-between gap-1 [overflow-wrap:anywhere] md:flex-row">
@@ -311,12 +324,20 @@ export function SettingsSectionBody({
               <span className="u5-mono font-medium text-[var(--u5-ink)]">{snap.router.wanAddress?.ipv6Prefix || "—"}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[var(--u5-ink-3)]">{tr("当前拨号状态")}</span>
-              <span className="font-medium text-[var(--u5-ok)]">{snap.router.publicState}</span>
+              <span className="text-[var(--u5-ink-3)]">{isDhcpWan ? tr("接入状态") : tr("当前拨号状态")}</span>
+              <span className="font-medium text-[var(--u5-ok)]">
+                {snap.router.publicState || (snap.router.wanProto === "dhcp" ? "DHCP" : "—")}
+              </span>
             </div>
+            {snap.router.wanGateway && (
+              <div className="flex justify-between">
+                <span className="text-[var(--u5-ink-3)]">{tr("上游网关")}</span>
+                <span className="u5-mono font-medium text-[var(--u5-ink)]">{snap.router.wanGateway}</span>
+              </div>
+            )}
           </div>
         </section>
-        <WanEventsPanel />
+        {caps.wanAddressHistory && <WanEventsPanel />}
       </>
     );
   }
@@ -349,7 +370,12 @@ export function SettingsSectionBody({
             </div>
           </div>
         </section>
-        <DnsObservePanel snap={snap} live={live} />
+        <DnsObservePanel
+          snap={snap}
+          live={live}
+          showStream={caps.dnsQueryStream}
+          showRewrites={caps.dnsRewrites}
+        />
       </div>
     );
   }
@@ -359,7 +385,7 @@ export function SettingsSectionBody({
   if (active === "ddns") {
     return (
       <>
-        <ExposurePanel />
+        {caps.gatewayExposure && <ExposurePanel />}
         <NotifyPanel />
       </>
     );
@@ -405,19 +431,22 @@ export function SettingsSectionBody({
   if (active === "sqm") {
     return (
       <>
-        <SqmControl preview={snap.sqm.enabled ? "both" : "off"} />
-        <UpnpAudit />
+        {caps.sqm && <SqmControl preview={snap.sqm.enabled ? "both" : "off"} />}
+        {caps.upnpRead && <UpnpAudit canRevoke={caps.upnpRevoke} />}
       </>
     );
   }
 
   if (active === "crontab") return <>{crontabSlot}</>;
 
+  const isAuthelia = authInfo?.authMode === "authelia" && authInfo.authenticated;
+  const ssoDisplay = authInfo?.displayName || authInfo?.user || "";
+
   return (
     <div className="flex w-full max-w-[960px] flex-col gap-4 lg:gap-6">
       <section className="u5-m-card flex flex-col gap-4 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="u5-sec-title">{tr("外观与固件")}</span>
+          <span className="u5-sec-title">{fnos ? tr("外观与系统") : tr("外观与固件")}</span>
           {compact ? (
             <div className="w-full">
               <OutlineSeg
@@ -457,23 +486,60 @@ export function SettingsSectionBody({
             </div>
             <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
               {fmtKernel(snap.router.kernelVersion)}
-              {ota?.status === "up_to_date" && tr("  已是最新固件")}
-              {ota?.status === "update_available" && ota.latestVersion && (
+              {caps.otaCheck && ota?.status === "up_to_date" && tr("  已是最新固件")}
+              {caps.otaCheck && ota?.status === "update_available" && ota.latestVersion && (
                 <span className="block [overflow-wrap:anywhere]">{tr("发现新版本 {0}", ota.latestVersion)}</span>
               )}
             </div>
           </div>
-          <button
-            type="button"
-            disabled={checkingOta}
-            onClick={() => void checkOta()}
-            className="u5-btn u5-btn-secondary"
-          >
-            <RefreshCw size={13} className={checkingOta ? "animate-spin" : ""} />
-            <span>{checkingOta ? tr("检查中…") : tr("检查更新")}</span>
-          </button>
+          {caps.otaCheck && (
+            <button
+              type="button"
+              disabled={checkingOta}
+              onClick={() => void checkOta()}
+              className="u5-btn u5-btn-secondary"
+            >
+              <RefreshCw size={13} className={checkingOta ? "animate-spin" : ""} />
+              <span>{checkingOta ? tr("检查中…") : tr("检查更新")}</span>
+            </button>
+          )}
         </div>
       </section>
+
+      {isAuthelia && (
+        <section className="u5-m-card flex flex-col gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-0 lg:pt-5 lg:!shadow-none">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="u5-sec-title">{tr("账号与认证")}</div>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[length:var(--u5-fs-sm)]">
+                <span className="font-medium text-[var(--u5-ink)]">{ssoDisplay}</span>
+                {authInfo.user && authInfo.displayName && authInfo.displayName !== authInfo.user && (
+                  <span className="u5-mono text-[var(--u5-ink-3)]">@{authInfo.user}</span>
+                )}
+                <span className="u5-badge bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]">{tr("Authelia 统一认证")}</span>
+              </div>
+              {(authInfo.email || (authInfo.groups && authInfo.groups.length > 0)) && (
+                <div className="u5-mono mt-1 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                  {[authInfo.email, authInfo.groups && authInfo.groups.length > 0 ? authInfo.groups.join(", ") : ""]
+                    .filter(Boolean)
+                    .join(" / ")}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={() => {
+                setLoggingOut(true);
+                void logout().finally(() => setLoggingOut(false));
+              }}
+              className="u5-btn u5-btn-secondary"
+            >
+              {loggingOut ? tr("退出中…") : tr("退出登录")}
+            </button>
+          </div>
+        </section>
+      )}
 
       {systemBackupSlot}
 

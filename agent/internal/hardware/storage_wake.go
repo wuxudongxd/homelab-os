@@ -337,3 +337,10 @@ func HandleDiskWakeState(w http.ResponseWriter, r *http.Request, getPower func()
 		return st.SnapshotPayload(power)
 	})
 }
+
+// HandleDiskWakeUnavailable reports that wake tracing is not applicable (e.g. SSD/NVMe-only host).
+func HandleDiskWakeUnavailable(w http.ResponseWriter, r *http.Request) {
+	HandleDiskWake(w, r, func() map[string]any {
+		return map[string]any{"available": false, "state": "active", "events": []WakeEvent{}}
+	})
+}

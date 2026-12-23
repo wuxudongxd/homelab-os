@@ -124,7 +124,7 @@ export function ProxyMobileAutopilotRow() {
       tr("更新车道锁定失败"),
     );
 
-  if (!data) return null;
+  if (!data || !Array.isArray(data.lanes) || data.lanes.length === 0) return null;
 
   const monthlyLabel = fmtBytes(data.totalMonthlyMb * 1024 * 1024);
   const capLabel = fmtBytes(data.totalCapMb * 1024 * 1024);

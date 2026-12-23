@@ -93,16 +93,19 @@ const FIXED_VALUES: Readonly<Record<string, readonly string[]>> = {
   rule: [GATEWAY_RULE],
   rulePayload: ["内核直连"],
   ssid: ["有线直连 (ETH)", "5G Mesh 回程"],
+  wired: ["有线直连 (ETH)"],
+  remove: ["移除"],
 };
 // In rankings these values are their own key. Device rows are keyed by address instead.
 const RANK_LABELS: readonly unknown[] = [GATEWAY_RULE, "网关直连"];
 // Labels of the agent's own lists, by id. Any other label belongs to the user.
-const FIXED_LABELS: Readonly<Record<string, string>> = {
+const FIXED_LABELS: Readonly<Record<string, string | readonly string[]>> = {
   streaming: "视频与流媒体", dev: "开发与代码", social: "社交与通讯", cloud: "云服务与办公",
   smart: "智能家居 / IoT", gaming: "游戏与下载", homelab: "自建与内网", other: "其他流量",
   wan: "WAN 出口", "lan-dns": "LAN DNS 查询", "lan-dhcp": "LAN DHCP 与邻居发现", device: "指定设备",
   dhcp: "DHCP 与本地 DNS", sqm: "SQM 队列", nikki: "Nikki 混入配置", firewall: "防火墙",
-  network: "网络接口", wireless: "无线", caddy: "Caddy 路由", cn: "主测速节点",
+  network: "网络接口", wireless: "无线", caddy: ["Caddy 路由", "Gateway Caddy 路由"],
+  site: "站点拓扑配置 (site.json)", mihomo: "Docker Mihomo 配置", cn: "主测速节点",
 };
 
 /** Translates the agent's own text in an API payload. Everything else is returned as it came. */
@@ -118,6 +121,11 @@ export function localizePayload(value: unknown, key = ""): unknown {
   for (const [name, item] of Object.entries(value)) out[name] = localizePayload(item, name);
   const { id, key: rank, label } = value as { id?: unknown; key?: unknown; label?: unknown };
   if (typeof label === "string" && rank === label && RANK_LABELS.includes(label)) out.label = serverText(label);
-  if (typeof id === "string" && typeof label === "string" && Object.hasOwn(FIXED_LABELS, id) && FIXED_LABELS[id] === label) out.label = serverText(label);
+  if (typeof id === "string" && typeof label === "string" && Object.hasOwn(FIXED_LABELS, id)) {
+    const allowed = FIXED_LABELS[id];
+    if (Array.isArray(allowed) ? allowed.includes(label) : allowed === label) {
+      out.label = serverText(label);
+    }
+  }
   return out;
 }

@@ -1,0 +1,182 @@
+:root,
+.light {
+  --eq13-stage-glow: rgba(15, 23, 42, 0.045);
+  --eq13-rim-stroke: rgba(148, 179, 214, 0.42);
+  --eq13-shadow-core: rgba(10, 18, 32, 0.24);
+  --eq13-shadow-halo: rgba(10, 18, 32, 0.16);
+  --eq13-shell-top-hi: #334763;
+  --eq13-shell-top-mid: #223248;
+  --eq13-shell-top-lo: #162233;
+  --eq13-face-inset: #111824;
+  --eq13-xray-grid: rgba(147, 197, 253, 0.18);
+}
+
+.dark {
+  --eq13-stage-glow: rgba(59, 139, 255, 0.08);
+  --eq13-rim-stroke: rgba(147, 197, 253, 0.34);
+  --eq13-shadow-core: rgba(0, 0, 0, 0.52);
+  --eq13-shadow-halo: rgba(0, 0, 0, 0.36);
+  --eq13-shell-top-hi: #3a506e;
+  --eq13-shell-top-mid: #273952;
+  --eq13-shell-top-lo: #192638;
+  --eq13-face-inset: #141c2a;
+  --eq13-xray-grid: rgba(147, 197, 253, 0.24);
+}
+
+.eq13-drawing {
+  max-width: 100%;
+  height: 100%;
+  min-height: 196px;
+  background: radial-gradient(ellipse at 50% 56%, var(--eq13-stage-glow), transparent 74%);
+}
+
+.eq13-mini {
+  position: relative;
+  overflow: visible;
+}
+
+.eq13-orbit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+}
+
+.eq13-orbit > * {
+  position: absolute;
+  top: 0;
+  left: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.eq13-shadow {
+  background: var(--eq13-shadow-core);
+  box-shadow: 0 0 46px 14px var(--eq13-shadow-halo);
+  pointer-events: none;
+}
+
+.eq13-flank {
+  background: linear-gradient(180deg, #344864 0%, #24344a 24%, #1b283a 82%, #111b29 100%);
+  border-top: 1px solid var(--eq13-rim-stroke);
+  border-bottom: 2px solid #0b111b;
+}
+
+.eq13-underside {
+  background: #0d1420;
+  border: 2px solid #1b2738;
+}
+
+.eq13-corner {
+  border-top: 1px solid var(--eq13-rim-stroke);
+  border-bottom: 2px solid #0b111b;
+}
+
+.eq13-lid,
+.eq13-panel {
+  overflow: visible;
+}
+
+.eq13-silk {
+  fill: #cbd5e1;
+  fill-opacity: 0.72;
+  font-size: 11px;
+  font-weight: 600;
+  text-anchor: middle;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.eq13-xray {
+  opacity: 0;
+  transition: opacity 240ms var(--u5-ease);
+  pointer-events: none;
+}
+
+.eq13-xray.is-open {
+  opacity: 0.94;
+}
+
+/* IEC C7/C8 figure-8 AC power connector styling for ChassisLead */
+.bk-lead[data-kind="ac-c8"] > b {
+  background:
+    linear-gradient(180deg, #1b1f27 0%, #2e3440 28%, #151921 68%, #0d1016 100%),
+    repeating-linear-gradient(180deg, transparent 0 4px, rgba(255, 255, 255, 0.06) 4px 6px);
+  border-inline: 1px solid #0b0e14;
+}
+
+.bk-lead[data-kind="ac-c8"] .bk-boot {
+  border-color: #0e1218;
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 28% 50%, #101319 4px, #3c424f 5px, transparent 8px),
+    radial-gradient(circle at 72% 50%, #101319 4px, #3c424f 5px, transparent 8px),
+    linear-gradient(180deg, #2d333f, #141820);
+}
+
+/* EQ13 4-layer isometric exploded view vertical offsets */
+.eq13-exploded-svg {
+  max-height: 274px;
+  overflow: visible;
+}
+
+.eq13-exploded-svg.is-exploded .eq13-layer-unibody {
+  transform: translateY(-138px);
+}
+
+.eq13-exploded-svg.is-exploded .eq13-layer-board {
+  transform: translateY(-54px);
+}
+
+.eq13-exploded-svg.is-exploded .eq13-layer-storage {
+  transform: translateY(28px);
+}
+
+.eq13-exploded-svg.is-exploded .eq13-layer-base {
+  transform: translateY(108px);
+}
+
+/* EQ13 front 5-port selector rail */
+.eq13-front-rail {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.eq13-front-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 6px 4px;
+  border-radius: var(--u5-r-ctrl);
+  font-size: var(--u5-fs-xs);
+  color: var(--u5-ink-2);
+  transition: background 0.16s, color 0.16s;
+}
+
+.eq13-front-btn:hover {
+  background: var(--u5-hover);
+}
+
+.eq13-front-btn[aria-pressed="true"] {
+  background: var(--u5-selected);
+  color: var(--u5-blue);
+}
+
+.eq13-front-icon {
+  width: 34px;
+  height: 22px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq13-xray {
+    transition: none;
+  }
+}

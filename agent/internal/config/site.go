@@ -61,14 +61,28 @@ type RoomMapping struct {
 type SiteConfig struct {
 	HostName         string                 `json:"hostName,omitempty"`
 	RouterLabel      string                 `json:"routerLabel,omitempty"`
+	PlatformMode     string                 `json:"platformMode,omitempty"`
 	GatewayIP        string                 `json:"gatewayIp,omitempty"`
+	HostIP           string                 `json:"hostIp,omitempty"`
 	LANSubnet        string                 `json:"lanSubnet,omitempty"`
+	LANInterface     string                 `json:"lanInterface,omitempty"`
 	ModemIP          string                 `json:"modemIp,omitempty"`
+	ModemLabel       string                 `json:"modemLabel,omitempty"`
 	RescuePort       int                    `json:"rescuePort,omitempty"`
 	AllowedHosts     []string               `json:"allowedHosts,omitempty"`
 	SpeedHosts       []string               `json:"speedHosts,omitempty"`
 	PrivateDomains   []string               `json:"privateDomains,omitempty"`
 	ProtectedDomains []string               `json:"protectedDomains,omitempty"`
+	TrustedProxyIPs  []string               `json:"trustedProxyIps,omitempty"`
+	Auth             AuthSiteConfig         `json:"auth,omitempty"`
+	MiWiFi           MiWiFiConfig           `json:"miwifi,omitempty"`
+	Mihomo           MihomoSiteConfig       `json:"mihomo,omitempty"`
+	CaddyfilePath    string                 `json:"caddyfilePath,omitempty"`
+	TailscaleContainer string               `json:"tailscaleContainer,omitempty"`
+	DockerProtection DockerProtectionCfg    `json:"dockerProtection,omitempty"`
+	PhysicalPorts    []PhysicalPortConfig   `json:"physicalPorts,omitempty"`
+	StorageVolumes   []StorageVolumeCfg     `json:"storageVolumes,omitempty"`
+	SystemdServices  []SystemdServiceCfg    `json:"systemdServices,omitempty"`
 	APNodes          []APNode               `json:"apNodes,omitempty"`
 	InfraMACs        []string               `json:"infraMacs,omitempty"`
 	InfraMACMasks    [][2]string            `json:"infraMacMasks,omitempty"`
@@ -93,14 +107,17 @@ type SiteConfig struct {
 	CorruptReason string `json:"-"`
 
 	// Precomputed lookup state populated by normalize().
-	lanNet         *net.IPNet
-	allowedHostSet map[string]bool
-	speedHostSet   map[string]bool
-	privateDomSet  map[string]bool
-	apByMAC        map[string]APNode
-	infraMACSet    map[string]bool
-	roomOrderByID  map[string]int
-	roomKeysSorted []string
+	lanNet           *net.IPNet
+	trustedProxyNets []*net.IPNet
+	allowedHostSet   map[string]bool
+	speedHostSet     map[string]bool
+	privateDomSet    map[string]bool
+	dockerLockedSet  map[string]bool
+	dockerGuardedSet map[string]bool
+	apByMAC          map[string]APNode
+	infraMACSet      map[string]bool
+	roomOrderByID    map[string]int
+	roomKeysSorted   []string
 }
 
 var tailscaleCGNATNet = func() *net.IPNet {
@@ -189,6 +206,7 @@ func (s *SiteConfig) normalize() {
 	s.GatewayIP = strings.TrimSpace(s.GatewayIP)
 	s.LANSubnet = strings.TrimSpace(s.LANSubnet)
 	s.ModemIP = strings.TrimSpace(s.ModemIP)
+	s.ModemLabel = strings.TrimSpace(s.ModemLabel)
 	if s.RescuePort <= 0 || s.RescuePort > 65535 {
 		s.RescuePort = DefaultRescuePort
 	}
@@ -220,7 +238,8 @@ func (s *SiteConfig) normalize() {
 			s.allowedHostSet[norm] = true
 		}
 	}
-	if s.GatewayIP != "" {
+	s.normalizePlatform()
+	if s.GatewayIP != "" && !s.IsFNOS() {
 		s.allowedHostSet[strings.ToLower(s.GatewayIP)] = true
 	}
 

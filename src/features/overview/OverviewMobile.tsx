@@ -13,7 +13,10 @@ import {
 } from "../../components/v5/KubaiIcons";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
+import { isDualNodeMode, isFnosMode, resolveCapabilities } from "../../engine/capabilities";
+import { dataVolumes } from "../../engine/liveAdapter";
 import { IspCarrierLogo } from "../../components/IspCarrierLogo";
+import { HardwareGlyph } from "../../components/HardwareGlyph";
 import {
   DualAreaChart,
   VendorLatencyGrid,
@@ -84,6 +87,15 @@ export function OverviewMobile({
   onOpenDrive,
   onOpenEvents,
 }: OverviewMobileProps) {
+  const caps = resolveCapabilities(snap);
+  const fnosMode = isFnosMode(caps);
+  const dualNode = isDualNodeMode(caps) && Boolean(snap.gatewayRouter);
+  const hasClientRssi = caps.radioPerClientRssi;
+  const wifiOnline = snap.clients.filter((c) => c.online && (c.band === "5g" || c.band === "2.4g" || c.band === "iot"));
+  const wifi5gCount = wifiOnline.filter((c) => c.band === "5g").length;
+  const wifi24gCount = wifiOnline.length - wifi5gCount;
+  const volumes = dataVolumes(snap.storage);
+  const dualNvme = volumes.length >= 2 && volumes.every((d) => d.driveBus === "nvme" || d.interface.includes("NVMe"));
   const shortcuts = [
     { id: "topo", label: tr("拓扑"), icon: Topology, onClick: onOpenTopology },
     { id: "docker", label: tr("容器"), icon: Container, onClick: onOpenDocker },
@@ -201,9 +213,13 @@ export function OverviewMobile({
         </div>
 
         <div className="flex items-center gap-2">
-          <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={18} />
+          {dualNode || snap.router.modemLabel || !snap.router.ispCarrierId || snap.router.ispCarrierId === "other" ? (
+            <HardwareGlyph kind="modem-ont" size="xs" />
+          ) : (
+            <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={18} />
+          )}
           <span className="truncate text-[length:var(--u5-fs-base)] font-medium text-[var(--u5-ink)]">
-            {snap.router.ispDisplay || snap.router.ispName}
+            {snap.router.modemLabel || snap.router.ispDisplay || snap.router.ispName}
           </span>
         </div>
 
@@ -228,17 +244,44 @@ export function OverviewMobile({
       <section className="u5-m-card flex flex-col gap-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-baseline gap-2">
-            <span className="text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">{tr("无线覆盖")}</span>
-            <span className={`text-[length:var(--u5-fs-sm)] font-medium ${weakWifiCount === 0 ? "text-[var(--u5-ok)]" : "text-[var(--u5-warn)]"}`}>
-              {weakWifiCount === 0 ? tr("5G 良好") : tr("5G {0} 台弱信号", weakWifiCount)}
+            <span className="text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">
+              {hasClientRssi ? tr("无线覆盖") : tr("无线频段分布")}
             </span>
+            {hasClientRssi ? (
+              <span
+                className={`text-[length:var(--u5-fs-sm)] font-medium ${
+                  signalDots.length === 0
+                    ? "text-[var(--u5-ink-3)]"
+                    : weakWifiCount === 0
+                      ? "text-[var(--u5-ok)]"
+                      : "text-[var(--u5-warn)]"
+                }`}
+              >
+                {signalDots.length === 0
+                  ? tr("暂无采样")
+                  : weakWifiCount === 0
+                    ? tr("5G 良好")
+                    : tr("5G {0} 台弱信号", weakWifiCount)}
+              </span>
+            ) : (
+              <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+                {`5G ${wifi5gCount} / 2.4G ${wifi24gCount}`}
+              </span>
+            )}
           </div>
-          <button type="button" onClick={onOpenFloorplan} className="text-[length:var(--u5-fs-base)] font-medium text-[var(--u5-blue)]">
-            {tr("户型图")}
+          <button type="button" onClick={hasClientRssi ? onOpenFloorplan : onOpenRadio} className="text-[length:var(--u5-fs-base)] font-medium text-[var(--u5-blue)]">
+            {hasClientRssi ? tr("户型图") : tr("射频")}
           </button>
         </div>
 
-        <WifiSignalRuler dots={signalDots} compact />
+        {hasClientRssi ? (
+          <WifiSignalRuler dots={signalDots} compact />
+        ) : (
+          <div className="flex h-2.5 w-full gap-1 overflow-hidden rounded-full bg-[var(--u5-subtle)]">
+            {wifi5gCount > 0 && <div className="h-full bg-[var(--u5-blue)]" style={{ flexGrow: wifi5gCount }} />}
+            {wifi24gCount > 0 && <div className="h-full bg-[var(--u5-ok)]" style={{ flexGrow: wifi24gCount }} />}
+          </div>
+        )}
       </section>
 
       <section className="grid grid-cols-3 gap-2.5">
@@ -268,8 +311,17 @@ export function OverviewMobile({
       />
 
       <section className="u5-m-card divide-y divide-[var(--u5-hairline)] text-[length:var(--u5-fs-base)]">
-        <button type="button" onClick={onOpenProxy} className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left active:bg-[var(--u5-hover)]">
-          <span className="text-[var(--u5-ink)]">{tr("代理分流")}</span>
+        <button
+          type="button"
+          onClick={onOpenProxy}
+          title={
+            dualNode
+              ? tr("仅统计经 NAS Mihomo 转发的流量，含指向该代理的局域网终端，不含终端本机独立代理")
+              : undefined
+          }
+          className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left active:bg-[var(--u5-hover)]"
+        >
+          <span className="text-[var(--u5-ink)]">{dualNode ? tr("NAS 代理") : tr("代理分流")}</span>
           <span className="u5-mono inline-flex items-center gap-1.5 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">
             <span>{snap.mihomo.mode === "rule" ? tr("规则") : snap.mihomo.mode === "global" ? tr("全局") : tr("直连")} {proxySharePct}%</span>
             <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
@@ -282,7 +334,7 @@ export function OverviewMobile({
           </span>
         </div>
         <button type="button" onClick={onOpenHardware} className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left active:bg-[var(--u5-hover)]">
-          <span className="text-[var(--u5-ink)]">{tr("网关负载与温控")}</span>
+          <span className="text-[var(--u5-ink)]">{fnosMode ? tr("主机负载与温控") : tr("网关负载与温控")}</span>
           <span className="u5-mono inline-flex items-center gap-1.5 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">
             <span>
               {typeof snap.router.cpuLoadPct === "number" ? `${snap.router.cpuLoadPct.toFixed(0)}%` : "—"}{" "}
@@ -298,8 +350,17 @@ export function OverviewMobile({
           <span className="text-[var(--u5-ink)]">{tr("存储与运行时间")}</span>
           <span className="u5-mono inline-flex items-center gap-1.5 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">
             <span>
-              {nvmeDrive?.tempC ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}
-              {sataDrive?.state === "standby" ? tr(" 休眠") : ""}  {fmtUptimeZh(snap.router.uptimeSec)}
+              {dualNvme
+                ? volumes
+                    .slice(0, 2)
+                    .map((d) => (typeof d.tempC === "number" && d.tempC > 0 ? `${Math.round(d.tempC)}°C` : "—"))
+                    .join(" / ")
+                : (
+                  <>
+                    {nvmeDrive?.tempC ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}
+                    {sataDrive?.state === "standby" ? tr(" 休眠") : ""}
+                  </>
+                )}{"  "}{fmtUptimeZh(snap.router.uptimeSec)}
             </span>
             <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
           </span>

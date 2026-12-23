@@ -160,6 +160,10 @@ type policyRequest struct {
 }
 
 func (h policy6Routes) handleDevicePolicy(w http.ResponseWriter, r *http.Request) {
+	if isFNOSPlatform(activeSite()) {
+		writeUnsupportedPlatform(w, "当前主机平台不支持单机 QoS / 配额 / 时段策略")
+		return
+	}
 	s := h.deps.Policy6()
 	if s == nil {
 		ctlFail(w, errCtlUnavailable)

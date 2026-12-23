@@ -1,10 +1,14 @@
 import { tr } from "../i18n/index.ts";
 import { N150Chassis } from "./N150Chassis";
-import type { DeviceKind, EthernetPort } from "../types/network";
+import { EQ13Chassis } from "./eq13/EQ13Chassis";
+import type { ChassisProfile, DeviceKind, EthernetPort } from "../types/network";
 
 export type GlyphKind =
   | "isp"
+  | "modem-ont"
   | "gateway"
+  | "router-be3600"
+  | "homelab-eq13"
   | "ap"
   | "mesh"
   | "proxy-node"
@@ -166,6 +170,81 @@ const RD15_GEOM = (() => {
   };
 })();
 
+// Precomputed 3D-projected geometry for a flat horizontal matte-white 10G EPON ONT optical modem:
+// ~1.55:1 low-profile slab (210 x 36 x 136 mm), 2 low-profile rear foldable paddle antennas,
+// recessed top rear vents, 5 front status micro-LEDs, and signature SC/APC emerald-green optical fiber tail.
+const ONT_MODEM_GEOM = (() => {
+  const p = makeRouterProjector(30, 22, 1100, 28.5, 36.5, 0.195, 105, 18, 68);
+  const flT = p(0, 36, 0);
+  const frT = p(210, 36, 0);
+  const brT = p(210, 36, 136);
+  const blT = p(0, 36, 136);
+  const flB = p(2, 4, -2);
+  const frB = p(208, 4, -2);
+  const brB = p(208, 4, 134);
+  const footFL = p(8, 0, 4);
+  const footFR = p(202, 0, 4);
+  const footBR = p(202, 0, 130);
+  const antennas = [18, 168].map((x0) => {
+    const x1 = x0 + 24;
+    const aft = p(x0, 114, 128);
+    const afr = p(x1, 114, 128);
+    const abr = p(x1, 114, 136);
+    const abl = p(x0, 114, 136);
+    const bfl = p(x0, 36, 128);
+    const bfr = p(x1, 36, 128);
+    const bbr = p(x1, 36, 136);
+    return {
+      front: polyPts(aft, afr, bfr, bfl),
+      side: polyPts(afr, abr, bbr, bfr),
+      top: polyPts(abl, abr, afr, aft),
+      ribT: p(x0 + 12, 110, 128),
+      ribB: p(x0 + 12, 40, 128),
+    };
+  });
+  const vents = Array.from({ length: 8 }, (_, idx) => {
+    const x = 44 + idx * 17.5;
+    return { a: p(x, 36, 100), b: p(x, 36, 124) };
+  });
+  // Recessed front LED strip + 5 micro status LEDs (PWR, PON, LOS, NET, LAN)
+  const visor = polyPts(p(24, 24, -1), p(150, 24, -1), p(150, 14, -1.5), p(24, 14, -1.5));
+  const leds = [
+    { pt: p(36, 19, -1.2), fill: "#22c55e", glow: false },
+    { pt: p(60, 19, -1.2), fill: "#10b981", glow: true },
+    { pt: p(84, 19, -1.2), fill: "#64748b", glow: false },
+    { pt: p(108, 19, -1.2), fill: "#22c55e", glow: false },
+    { pt: p(132, 19, -1.2), fill: "#38bdf8", glow: false },
+  ];
+  // Subtle crimson home-accent geometric mark on top front-left deck
+  const accentMark = p(28, 36, 28);
+  // Signature SC/APC emerald-green fiber connector on right-rear flank + curved fiber lead
+  const scFront = polyPts(p(209, 25, 92), p(228, 25, 92), p(228, 12, 92), p(209, 12, 92));
+  const scTop = polyPts(p(209, 25, 92), p(228, 25, 92), p(228, 25, 108), p(209, 25, 108));
+  const scSide = polyPts(p(228, 25, 92), p(228, 25, 108), p(228, 12, 108), p(228, 12, 92));
+  const f0 = p(228, 18, 100);
+  const f1 = p(256, 16, 104);
+  const f2 = p(258, 6, 146);
+  const f3 = p(230, 2, 168);
+  return {
+    antennas,
+    topFace: polyPts(flT, frT, brT, blT),
+    frontFace: polyPts(flT, frT, frB, flB),
+    rightSide: polyPts(frT, brT, brB, frB),
+    footFront: polyPts(flB, frB, footFR, footFL),
+    footSide: polyPts(frB, brB, footBR, footFR),
+    topRimL: [flT[0] + 0.8, flT[1] + 0.3] as Pt2,
+    topRimR: [frT[0] - 0.8, frT[1] + 0.3] as Pt2,
+    vents,
+    visor,
+    leds,
+    accentMark,
+    scFront,
+    scTop,
+    scSide,
+    fiberPath: `M ${f0[0]} ${f0[1]} C ${f1[0]} ${f1[1]}, ${f2[0]} ${f2[1]}, ${f3[0]} ${f3[1]}`,
+  };
+})();
+
 /**
  * Unified UniFi-grade miniature vector hardware product library.
  * Covers routers, APs, infra services, Apple devices, major Android phone brands, and smart-home appliances.
@@ -173,13 +252,15 @@ const RD15_GEOM = (() => {
 export function HardwareGlyph({
   kind,
   ports,
+  chassisProfile,
   size = "md",
 }: {
   kind: GlyphKind;
   ports?: EthernetPort[];
+  chassisProfile?: ChassisProfile;
   size?: "xs" | "sm" | "md" | "lg";
 }) {
-  const isWideGateway = kind === "gateway";
+  const isWideGateway = kind === "gateway" && chassisProfile !== "beelink-eq13";
   const wrapClass = isWideGateway
     ? size === "xs"
       ? "flex h-7 w-7 items-center justify-center"
@@ -219,8 +300,89 @@ export function HardwareGlyph({
           </svg>
         );
 
+      case "modem-ont":
+        // Horizontal matte-white 10G EPON ONT optical modem with 2 paddle antennas, 5 front LEDs & SC/APC green fiber boot
+        return (
+          <svg viewBox="0 0 64 58" className="h-11 w-11 drop-shadow-[0_4px_7px_rgba(15,23,42,0.22)]">
+            <defs>
+              <linearGradient id="hgOntTop" x1="0.06" y1="0" x2="0.94" y2="1">
+                <stop offset="0%" stopColor="#ffffff" />
+                <stop offset="56%" stopColor="#f1f5f9" />
+                <stop offset="100%" stopColor="#dce3ec" />
+              </linearGradient>
+              <linearGradient id="hgOntFront" x1="0" y1="0" x2="1" y2="0.4">
+                <stop offset="0%" stopColor="#e6ecf4" />
+                <stop offset="55%" stopColor="#d3dce7" />
+                <stop offset="100%" stopColor="#bcc7d6" />
+              </linearGradient>
+              <linearGradient id="hgOntSide" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#b5c0cf" />
+                <stop offset="100%" stopColor="#8f9bad" />
+              </linearGradient>
+              <linearGradient id="hgOntPaddle" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#f8fafc" />
+                <stop offset="65%" stopColor="#e4eaf2" />
+                <stop offset="100%" stopColor="#cbd5e1" />
+              </linearGradient>
+            </defs>
+            {/* Subtle curved optical fiber patch lead emerging from SC/APC emerald boot */}
+            <path d={ONT_MODEM_GEOM.fiberPath} fill="none" stroke="#eab308" strokeWidth="1.25" strokeLinecap="round" opacity="0.9" />
+            <path d={ONT_MODEM_GEOM.fiberPath} fill="none" stroke="#fef08a" strokeWidth="0.45" strokeLinecap="round" opacity="0.85" />
+            {/* 2 low-profile foldable white paddle antennas */}
+            {ONT_MODEM_GEOM.antennas.map((ant, idx) => (
+              <g key={idx}>
+                <polygon points={ant.side} fill="#9aa6b7" stroke="#8592a5" strokeWidth="0.35" />
+                <polygon points={ant.front} fill="url(#hgOntPaddle)" stroke="#cbd5e1" strokeWidth="0.4" />
+                <polygon points={ant.top} fill="#ffffff" stroke="#d5dde8" strokeWidth="0.3" />
+                <line x1={ant.ribT[0]} y1={ant.ribT[1]} x2={ant.ribB[0]} y2={ant.ribB[1]} stroke="#b8c3d1" strokeWidth="0.45" />
+              </g>
+            ))}
+            {/* Recessed pedestal base */}
+            <polygon points={ONT_MODEM_GEOM.footFront} fill="#1e293b" opacity="0.48" />
+            <polygon points={ONT_MODEM_GEOM.footSide} fill="#0f172a" opacity="0.56" />
+            {/* Main horizontal ONT enclosure */}
+            <polygon points={ONT_MODEM_GEOM.rightSide} fill="url(#hgOntSide)" stroke="#8b97a9" strokeWidth="0.45" strokeLinejoin="round" />
+            <polygon points={ONT_MODEM_GEOM.frontFace} fill="url(#hgOntFront)" stroke="#bfc9d8" strokeWidth="0.5" strokeLinejoin="round" />
+            <polygon points={ONT_MODEM_GEOM.topFace} fill="url(#hgOntTop)" stroke="#cbd5e1" strokeWidth="0.55" strokeLinejoin="round" />
+            <line
+              x1={ONT_MODEM_GEOM.topRimL[0]}
+              y1={ONT_MODEM_GEOM.topRimL[1]}
+              x2={ONT_MODEM_GEOM.topRimR[0]}
+              y2={ONT_MODEM_GEOM.topRimR[1]}
+              stroke="#ffffff"
+              strokeWidth="0.85"
+              strokeOpacity="0.95"
+            />
+            {/* Top rear slotted cooling vents */}
+            {ONT_MODEM_GEOM.vents.map((v, idx) => (
+              <line key={idx} x1={v.a[0]} y1={v.a[1]} x2={v.b[0]} y2={v.b[1]} stroke="#9aa6b7" strokeOpacity="0.55" strokeWidth="0.65" strokeLinecap="round" />
+            ))}
+            {/* Subtle crimson geometric corner accent dot */}
+            <circle cx={ONT_MODEM_GEOM.accentMark[0]} cy={ONT_MODEM_GEOM.accentMark[1]} r="1.25" fill="#dc2626" opacity="0.88" />
+            {/* Front recessed status visor & 5 micro-LEDs (PWR / PON / LOS / NET / LAN) */}
+            <polygon points={ONT_MODEM_GEOM.visor} fill="#1e293b" opacity="0.82" />
+            {ONT_MODEM_GEOM.leds.map((led, idx) => (
+              <g key={idx}>
+                {led.glow && <circle cx={led.pt[0]} cy={led.pt[1]} r="1.9" fill={led.fill} opacity="0.34" />}
+                <circle cx={led.pt[0]} cy={led.pt[1]} r="0.95" fill={led.fill} />
+              </g>
+            ))}
+            {/* Signature SC/APC emerald-green optical fiber connector */}
+            <polygon points={ONT_MODEM_GEOM.scSide} fill="#15803d" stroke="#14532d" strokeWidth="0.35" />
+            <polygon points={ONT_MODEM_GEOM.scFront} fill="#16a34a" stroke="#15803d" strokeWidth="0.35" />
+            <polygon points={ONT_MODEM_GEOM.scTop} fill="#22c55e" stroke="#16a34a" strokeWidth="0.35" />
+          </svg>
+        );
+
       case "gateway":
-        return <N150Chassis size={{xs:27, sm:35, md:86, lg:132}[size]} ports={ports} />;
+        return chassisProfile === "beelink-eq13" ? (
+          <EQ13Chassis size={{ xs: 28, sm: 36, md: 68, lg: 108 }[size]} ports={ports} />
+        ) : (
+          <N150Chassis size={{ xs: 27, sm: 35, md: 86, lg: 132 }[size]} ports={ports} />
+        );
+
+      case "homelab-eq13":
+        return <EQ13Chassis size={{ xs: 28, sm: 36, md: 68, lg: 108 }[size]} ports={ports} />;
 
       case "ap":
       case "router-ap":
@@ -331,6 +493,7 @@ export function HardwareGlyph({
           </svg>
         );
 
+      case "router-be3600":
       case "mesh":
       case "mesh-ap":
         // Xiaomi Router BE3600 (RD15): vertical back wall flush with 4 vertical ribbed antennas, slanted front faceplate

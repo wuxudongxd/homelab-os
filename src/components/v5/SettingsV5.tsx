@@ -8,6 +8,7 @@ import type { ThemePreference } from "../../utils/theme";
 import { createLiveBaseSnapshot, sendLiveReboot, sendLiveWanReconnect } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
+import { isFnosMode, isSettingSectionVisible, resolveCapabilities } from "../../engine/capabilities.ts";
 import { PortForwardPanel } from "../control/PortForwardPanel";
 import { UpnpAudit } from "../control/GatewayControls";
 import { CrontabPanel } from "../tools/CrontabPanel";
@@ -25,6 +26,9 @@ import { SettingsSectionBody } from "../../features/settings/SettingsSectionBody
 const BASE_SNAP: NetworkSnapshot = createLiveBaseSnapshot();
 
 const selectSettingsSlice = (s: TelemetryState) => ({
+  platformMode: s.snap.platformMode,
+  capabilities: s.snap.capabilities,
+  gatewayRouter: s.snap.gatewayRouter,
   router: s.snap.router,
   wanOnline: s.snap.wanOnline,
   dns: s.snap.dns,
@@ -57,7 +61,15 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, snap: sna
     [snapProp, storeSlice],
   );
   const compact = useCompactLayout();
-  const active: SettingKey = section === "main" ? "firewall" : section;
+  const caps = useMemo(() => resolveCapabilities(snap), [snap]);
+  const fnos = isFnosMode(caps);
+  const visibleNav = useMemo(
+    () => SETTINGS_NAV.filter((item) => isSettingSectionVisible(item.id, caps)),
+    [caps],
+  );
+  const defaultSection: SettingKey = visibleNav[0]?.id ?? "system";
+  const active: SettingKey =
+    section === "main" || !isSettingSectionVisible(section, caps) ? defaultSection : section;
   const mobileDrill = section !== "main";
   const [query, setQuery] = useState("");
   const [armedKey, setArmedKey] = useState<"wan" | "reboot" | null>(null);
@@ -78,9 +90,9 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, snap: sna
 
   const filteredNav = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return SETTINGS_NAV;
-    return SETTINGS_NAV.filter((item) => item.label.toLowerCase().includes(q) || item.id.includes(q));
-  }, [query]);
+    if (!q) return visibleNav;
+    return visibleNav.filter((item) => item.label.toLowerCase().includes(q) || item.id.includes(q));
+  }, [query, visibleNav]);
 
   const handleWanReconnect = async () => {
     if (armedKey !== "wan") {
@@ -126,58 +138,84 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, snap: sna
     }
   };
 
-  const activeNavItem = SETTINGS_NAV.find((n) => n.id === active);
-  const mobileGroups = MOBILE_SETTING_GROUPS;
+  const activeNavItem = visibleNav.find((n) => n.id === active) ?? SETTINGS_NAV.find((n) => n.id === active);
+  const mobileGroups = useMemo(
+    () =>
+      MOBILE_SETTING_GROUPS.map((g) => ({
+        ...g,
+        ids: g.ids.filter((id) => isSettingSectionVisible(id, caps)),
+      })).filter((g) => g.ids.length > 0),
+    [caps],
+  );
 
   const systemBackupSlot = (
     <section className="u5-m-card flex flex-col p-4 lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-0 lg:pt-5 lg:!shadow-none">
       <h2 className="u5-sec-title mb-3">{tr("配置与备份")}</h2>
       <div className="divide-y divide-[var(--u5-hairline)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
-          <span className="text-[length:var(--u5-fs-base)] font-medium text-[var(--u5-ink)]">{tr("配置备份")}</span>
-          <a href="/api/v1/system/backup" download className="u5-btn u5-btn-secondary">
-            <Download size={13} />
-            {tr("导出脱敏配置备份")}
-          </a>
-        </div>
-        <div className="pt-3">
-          <SnapshotPanel title={tr("配置快照")} />
+        {caps.systemBackup && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+            <span className="text-[length:var(--u5-fs-base)] font-medium text-[var(--u5-ink)]">{tr("配置备份")}</span>
+            <a href="/api/v1/system/backup" download className="u5-btn u5-btn-secondary">
+              <Download size={13} />
+              {tr("导出脱敏配置备份")}
+            </a>
+          </div>
+        )}
+        <div className={caps.systemBackup ? "pt-3" : ""}>
+          <SnapshotPanel title={tr("配置快照")} allowRestore={caps.safeOpsRecovery} />
         </div>
       </div>
     </section>
   );
 
-  const systemMaintenanceSlot = (
-    <section className="u5-m-card flex flex-col gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-0 lg:pt-5 lg:!shadow-none">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="u5-sec-title">{tr("网关维护")}</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={busyKey !== null}
-            onClick={() => void handleWanReconnect()}
-            className={`u5-btn ${armedKey === "wan" ? "u5-btn-danger" : "u5-btn-secondary"}`}
-          >
-            {armedKey === "wan" ? tr("确认 PPPoE 重拨") : tr("PPPoE 重拨")}
-          </button>
-          <button
-            type="button"
-            disabled={busyKey !== null}
-            onClick={() => void handleReboot()}
-            className="u5-btn u5-btn-danger"
-          >
-            <Power size={13} />
-            <span>{armedKey === "reboot" ? tr("确认重启主路由") : tr("重启主路由")}</span>
-          </button>
+  const systemMaintenanceSlot =
+    caps.wanReconnect || caps.hostReboot ? (
+      <section className="u5-m-card flex flex-col gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-0 lg:pt-5 lg:!shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="u5-sec-title">{fnos ? tr("主机维护") : tr("网关维护")}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {caps.wanReconnect && (
+              <button
+                type="button"
+                disabled={busyKey !== null}
+                onClick={() => void handleWanReconnect()}
+                className={`u5-btn ${armedKey === "wan" ? "u5-btn-danger" : "u5-btn-secondary"}`}
+              >
+                {armedKey === "wan" ? tr("确认 PPPoE 重拨") : tr("PPPoE 重拨")}
+              </button>
+            )}
+            {caps.hostReboot && (
+              <button
+                type="button"
+                disabled={busyKey !== null}
+                onClick={() => void handleReboot()}
+                className="u5-btn u5-btn-danger"
+              >
+                <Power size={13} />
+                <span>
+                  {fnos
+                    ? armedKey === "reboot"
+                      ? tr("确认重启 NAS 主机")
+                      : tr("重启 NAS 主机")
+                    : armedKey === "reboot"
+                      ? tr("确认重启主路由")
+                      : tr("重启主路由")}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
-      {armedKey && (
-        <p className="text-[length:var(--u5-fs-sm)] text-[var(--u5-bad)]" role="alert">
-          {armedKey === "wan" ? tr("重拨会中断全屋外网连接") : tr("重启主路由会中断网络和管理连接")}
-        </p>
-      )}
-    </section>
-  );
+        {armedKey && (
+          <p className="text-[length:var(--u5-fs-sm)] text-[var(--u5-bad)]" role="alert">
+            {armedKey === "wan"
+              ? tr("重拨会中断全屋外网连接")
+              : fnos
+                ? tr("重启 NAS 主机会短暂中断本机容器与存储服务")
+                : tr("重启主路由会中断网络和管理连接")}
+          </p>
+        )}
+      </section>
+    ) : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row md:overflow-hidden">
@@ -219,7 +257,7 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, snap: sna
 
       {compact && !mobileDrill && (
         <SettingsMobileIndex
-          title={tr("网关设置")}
+          title={fnos ? tr("系统设置") : tr("网关设置")}
           groups={mobileGroups}
           onOpenSetting={onSelectSection}
         />
@@ -234,7 +272,7 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, snap: sna
           <div className="px-4 pt-2 pb-1 md:hidden">
             <MobileGlassHeader
               onBack={onCloseSection}
-              backLabel={tr("返回网关设置")}
+              backLabel={fnos ? tr("返回系统设置") : tr("返回网关设置")}
               title={activeNavItem?.label}
             />
           </div>
@@ -267,11 +305,13 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, snap: sna
             onSelectSection={onSelectSection}
             portForwardSlot={
               <>
-                <PortForwardPanel clients={snap.clients} />
-                <UpnpAudit />
+                {(caps.portForwardsRead || caps.portForwardsWrite) && (
+                  <PortForwardPanel clients={snap.clients} writable={caps.portForwardsWrite} />
+                )}
+                {caps.upnpRead && <UpnpAudit canRevoke={caps.upnpRevoke} />}
               </>
             }
-            crontabSlot={<CrontabPanel />}
+            crontabSlot={<CrontabPanel writable={caps.crontabWrite} />}
             systemBackupSlot={systemBackupSlot}
             systemMaintenanceSlot={systemMaintenanceSlot}
           />

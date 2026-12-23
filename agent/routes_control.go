@@ -225,6 +225,10 @@ func (h controlRoutes) handleControlStatus(w http.ResponseWriter, r *http.Reques
 }
 
 func (h controlRoutes) handleControlPrepare(w http.ResponseWriter, _ *http.Request, q ctlRequest, op ctlOperator) {
+	if isFNOSPlatform(activeSite()) && (q.Action == ctlModeLAN || q.Action == "upnp-revoke") {
+		writeUnsupportedPlatform(w, "当前主路由不支持该控制操作")
+		return
+	}
 	ctl := h.deps.Control()
 	params, ok := q.params()
 	if !ok {
@@ -266,6 +270,10 @@ func (h controlRoutes) handleControlDevice(w http.ResponseWriter, r *http.Reques
 	}
 	if q.Action != ctlModePause && q.Action != ctlModeLAN {
 		writeAPIError(w, http.StatusBadRequest, httpx.CodeBadRequest, "无效操作")
+		return
+	}
+	if isFNOSPlatform(activeSite()) && q.Action == ctlModeLAN {
+		writeUnsupportedPlatform(w, "当前主路由仅支持暂停上网，不支持仅留内网模式")
 		return
 	}
 	if !h.redeemControlTicket(w, q, op) {
@@ -369,7 +377,7 @@ func (h controlRoutes) handleControlUPnP(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !installedRouter {
+	if !installedRouter && !isFNOSPlatform(activeSite()) {
 		ctlFail(w, errCtlUnavailable)
 		return
 	}
@@ -382,6 +390,10 @@ func (h controlRoutes) handleControlUPnP(w http.ResponseWriter, r *http.Request)
 }
 
 func (h controlRoutes) handleControlUPnPRevoke(w http.ResponseWriter, r *http.Request, q ctlRequest, op ctlOperator) {
+	if isFNOSPlatform(activeSite()) {
+		writeUnsupportedPlatform(w, "当前主路由不支持远程撤销 UPnP 映射")
+		return
+	}
 	q.Action = "upnp-revoke"
 	if !h.redeemControlTicket(w, q, op) {
 		return

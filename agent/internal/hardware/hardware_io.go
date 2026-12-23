@@ -94,6 +94,8 @@ func describeUSB(path string, bus int, devPath string) model.USBDevice {
 		d.DeviceClass = "modem"
 	case strings.Contains(drivers, "cdc_acm") || strings.Contains(drivers, "serial") || strings.Contains(drivers, "ftdi") || strings.Contains(drivers, "cp210") || strings.Contains(drivers, "ch341") || strings.Contains(drivers, "pl2303"):
 		d.DeviceClass = "serial"
+	case strings.Contains(drivers, "btusb"):
+		d.DeviceClass = "bluetooth"
 	case strings.Contains(classes, " 02 ") || strings.Contains(classes, " 0a ") || strings.Contains(classes, " e0 ") || strings.Contains(drivers, "r815") || strings.Contains(drivers, "asix"):
 		d.DeviceClass = "network"
 	case strings.Contains(classes, " 03 "):
@@ -187,7 +189,118 @@ func (c *IOCollector) usb(out *model.HardwareIOTelemetry, now time.Time, next ma
 		}
 		out.USBDevices = append(out.USBDevices, d)
 	}
+	out.USBSlots = buildDynamicUSBSlots(out.USB2Slots, out.USB3Slots, out.USBDevices)
 	c.devices, c.slots = devices, slots
+}
+
+func buildDynamicUSBSlots(usb2, usb3 [2]model.USBSlot, devices []model.USBDevice) []model.USBSlot {
+	slots := make([]model.USBSlot, 0, len(usb2)+len(usb3)+len(devices))
+	seen := make(map[string]bool, len(usb2)+len(usb3)+len(devices))
+	for _, s := range usb3 {
+		slots = append(slots, s)
+		seen[s.PortLabel] = true
+	}
+	for _, s := range usb2 {
+		slots = append(slots, s)
+		seen[s.PortLabel] = true
+	}
+	for _, d := range devices {
+		label := d.PortLabel
+		if label == "" {
+			if d.SpeedMbps >= 10000 {
+				label = "USB 3.2 10G (" + strconv.Itoa(d.Bus) + "-" + d.DevPath + ")"
+			} else if d.SpeedMbps >= 5000 {
+				label = "USB 3.0 (" + strconv.Itoa(d.Bus) + "-" + d.DevPath + ")"
+			} else {
+				label = "USB 2.0 (" + strconv.Itoa(d.Bus) + "-" + d.DevPath + ")"
+			}
+		}
+		if !seen[label] {
+			seen[label] = true
+			slots = append(slots, model.USBSlot{PortLabel: label, State: "connected"})
+		}
+	}
+	return slots
+}
+
+func readBluetoothAdapterAt(sysRoot string, usbDevices []model.USBDevice) *model.BluetoothAdapterTelemetry {
+	btRoot := filepath.Join(sysRoot, "class", "bluetooth")
+	var hciName string
+	var powered bool
+	if entries, err := os.ReadDir(btRoot); err == nil {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "hci") {
+				names = append(names, e.Name())
+			}
+		}
+		slices.Sort(names)
+		if len(names) > 0 {
+			hciName = names[0]
+			powered = true
+			rfkills, _ := filepath.Glob(filepath.Join(btRoot, hciName, "rfkill*", "soft"))
+			for _, rf := range rfkills {
+				if ReadAttr(rf) == "1" {
+					powered = false
+					break
+				}
+			}
+		}
+	}
+	var vendorID, productID, name string
+	for _, d := range usbDevices {
+		if d.DeviceClass == "bluetooth" || (strings.EqualFold(d.VendorID, "8087") && strings.EqualFold(d.ProductID, "0026")) {
+			vendorID, productID, name = d.VendorID, d.ProductID, d.Name
+			break
+		}
+	}
+	if hciName == "" && vendorID == "" {
+		return nil
+	}
+	if name == "" && strings.EqualFold(vendorID, "8087") && strings.EqualFold(productID, "0026") {
+		name = "Intel AX201 Bluetooth"
+	}
+	return &model.BluetoothAdapterTelemetry{
+		Present:   true,
+		HCI:       hciName,
+		VendorID:  vendorID,
+		ProductID: productID,
+		Name:      name,
+		Powered:   powered,
+	}
+}
+
+func readWiFiAdapterAt(sysRoot string) *model.WiFiAdapterTelemetry {
+	netRoot := filepath.Join(sysRoot, "class", "net")
+	entries, err := os.ReadDir(netRoot)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	slices.Sort(names)
+	for _, ifName := range names {
+		dir := filepath.Join(netRoot, ifName)
+		if _, err := os.Stat(filepath.Join(dir, "wireless")); err != nil {
+			if _, err2 := os.Stat(filepath.Join(dir, "phy80211")); err2 != nil {
+				continue
+			}
+		}
+		driver := ""
+		if link, err := os.Readlink(filepath.Join(dir, "device", "driver")); err == nil {
+			driver = filepath.Base(link)
+		}
+		oper := ReadAttr(filepath.Join(dir, "operstate"))
+		return &model.WiFiAdapterTelemetry{
+			Iface:     ifName,
+			Driver:    driver,
+			OperState: oper,
+			TempC:     readWiFiTempAt(sysRoot),
+		}
+	}
+	return nil
 }
 
 // Linux bridge FDB records are 16 bytes. Only learned, non-local MACs
@@ -238,6 +351,9 @@ func (c *IOCollector) Sample(site *config.SiteConfig, now time.Time) *model.Hard
 		USBDevices: []model.USBDevice{},
 		LANPorts:   bridgeClients(c.root),
 	}
+	if hdmi2 := status("HDMI-A-2"); hdmi2 != "unknown" {
+		out.HDMI2 = hdmi2
+	}
 	if n, ok := ReadSysfsInt(c.root + "/class/tty/ttyS0/type"); ok && n > 0 {
 		out.Console = "ttyS0"
 		if s := ReadAttr(c.root + "/class/tty/ttyS0/console"); s == "Y" || s == "N" {
@@ -247,12 +363,19 @@ func (c *IOCollector) Sample(site *config.SiteConfig, now time.Time) *model.Hard
 	}
 	next := make(map[string]diskSample)
 	c.usb(out, now, next)
+	out.Bluetooth = readBluetoothAdapterAt(c.root, out.USBDevices)
+	out.WiFiAdapter = readWiFiAdapterAt(c.root)
 	// These are the gateway's internal disks. Never count USB as SATA if
 	// Linux assigns sda to a removable disk after a reboot.
 	var total float64
 	valid := true
-	primary, secondary := TrackedBlockDevices(site)
-	names := slices.DeleteFunc([]string{primary, secondary}, func(name string) bool { return name == "" })
+	var names []string
+	if site != nil && len(site.StorageVolumes) > 0 {
+		names = allTrackedBlockDevicesWith(site, StorageResolver{ProcMounts: "/proc/mounts", SysRoot: c.root})
+	} else {
+		primary, secondary := TrackedBlockDevices(site)
+		names = slices.DeleteFunc([]string{primary, secondary}, func(name string) bool { return name == "" })
+	}
 	valid = valid && len(names) > 0
 	for _, name := range slices.Compact(names) {
 		if path, _ := os.Readlink(c.root + "/block/" + name); strings.Contains(path, "/usb") {

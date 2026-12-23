@@ -229,15 +229,17 @@ export function normalizeClients(
     const ip = cleanStr(c.ip);
     const hostname = typeof c.hostname === "string" ? c.hostname : "";
     const alias = typeof c.alias === "string" && c.alias ? c.alias : undefined;
+    const haName = cleanStr(c.haName) || undefined;
+    const haRoom = cleanStr(c.haRoom) || undefined;
     const model = typeof c.model === "string" ? c.model.trim() : "";
-    const rawDisplay = alias || hostname || ip;
+    const rawDisplay = alias || haName || hostname || ip;
     let inferred = inferDeviceProfile(model || rawDisplay, model ? "" : hostname, mac, ip);
     if (model && ["pc-tower", "iot", "appliance"].includes(inferred.kind)) {
       const fallback = inferDeviceProfile(rawDisplay, hostname, mac, ip);
       if (fallback.kind !== "pc-tower") inferred = fallback;
     }
     const displayName =
-      alias || (hostname && hostname !== ip ? hostname : inferred.smartName || ip || model || mac);
+      alias || haName || (hostname && hostname !== ip ? hostname : inferred.smartName || ip || model || mac);
 
     const band: AccessBand | undefined =
       c.band === "wired" || c.band === "5g" || c.band === "2.4g" || c.band === "iot" || c.band === "vpn"
@@ -320,6 +322,10 @@ export function normalizeClients(
       historyRx: nextRateHistory(online, rxMbps, sameSample, previous?.online, previous?.historyRx, c.historyRx),
       historyTx: nextRateHistory(online, txMbps, sameSample, previous?.online, previous?.historyTx, c.historyTx),
       policy: "rule",
+      ...(typeof c.internetPaused === "boolean" ? { internetPaused: c.internetPaused } : {}),
+      ...(typeof c.familyProtected === "boolean" ? { familyProtected: c.familyProtected } : {}),
+      ...(haName ? { haName } : {}),
+      ...(haRoom ? { haRoom } : {}),
       topApps: previous?.topApps && previous.topApps.length === 0 ? previous.topApps : [],
       blockedAdsToday: 0,
     });
@@ -362,12 +368,37 @@ export function normalizePorts(
     const status = lp.status === "up-2.5g" || lp.status === "up-1g" || lp.status === "down" ? lp.status : "down";
     const peerName = status !== "down" ? inferPortPeer(idTrim) : undefined;
     const meta = defaultPortMeta(idTrim, peerName, wanOnline);
+    const validRole: EthernetPort["role"] | undefined =
+      lp.role === "WAN1" || lp.role === "WAN2" || lp.role === "LAN" || lp.role === "MGMT" || lp.role === "UPLINK"
+        ? lp.role
+        : undefined;
+    const role = validRole ?? meta.role;
+    const label = cleanStr(lp.label) || meta.label;
+    const connectedTo = cleanStr(lp.connectedTo) || meta.connectedTo;
+    const nicName = cleanStr(lp.nicName) || (/^(?:enp|eno|ens|eth)/i.test(idTrim) ? idTrim.toLowerCase() : undefined);
+    const vlanLabel =
+      role === "UPLINK"
+        ? status === "up-2.5g"
+          ? "2.5GbE"
+          : "UPLINK"
+        : /^enp/i.test(idTrim)
+          ? status === "up-2.5g"
+            ? "2.5GbE"
+            : "LAN"
+          : meta.vlanLabel;
+    const zone = role === "WAN1" || role === "WAN2" ? "external" : "internal";
     const duplex = lp.duplex === "Full" || lp.duplex === "Half" ? lp.duplex : "--";
     const speedNum = finiteNum(lp.speedMbps);
     const crcNum = finiteNum(lp.crcErrors);
     out.push({
       id: idTrim.toUpperCase(),
+      ...(nicName ? { nicName } : {}),
       ...meta,
+      role,
+      label,
+      connectedTo,
+      zone,
+      vlanLabel,
       status,
       speedMbps: speedNum !== undefined ? speedNum : 0,
       duplex,

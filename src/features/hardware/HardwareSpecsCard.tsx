@@ -30,6 +30,9 @@ export function HardwareSpecsCard({
       !d.name.includes("系统") &&
       d.mountPoint !== "/",
   );
+  const isEQ13 = snap.capabilities?.chassisProfile === "beelink-eq13";
+  const hasFanControl = snap.capabilities ? snap.capabilities.fanControl : true;
+  const conntrackScope = snap.capabilities?.conntrackScope ?? "gateway";
   const io = snap.router.hardwareIo;
   const portMacCounts: Record<string, number> = {};
   if (io?.lanPorts) {
@@ -38,57 +41,92 @@ export function HardwareSpecsCard({
       portMacCounts[key] = (portMacCounts[key] ?? 0) + 1;
     }
   }
-  const sensorRows = [
-    {
-      label: tr("CPU 封装"),
-      value: typeof snap.router.tempC === "number" ? `${snap.router.tempC}°C` : "—",
-      tone:
-        typeof snap.router.tempC !== "number"
-          ? "text-[var(--u5-ink-3)]"
-          : snap.router.tempC >= 70
-            ? "text-[var(--u5-warn)]"
-            : "text-[var(--u5-ok)]",
-    },
-    { label: "CPU PECI", value: fan?.cpuPeciC ? `${fan.cpuPeciC}°C` : "—", tone: "text-[var(--u5-ink)]" },
-    { label: tr("主板温度"), value: fan?.boardTempC ? `${fan.boardTempC}°C` : "—", tone: "text-[var(--u5-ink)]" },
-    {
-      label: tr("VRM 供电"),
-      value: fan?.vrmTempC ? `${fan.vrmTempC}°C` : "—",
-      tone: (fan?.vrmTempC ?? 0) >= 65 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ink)]",
-    },
-    { label: tr("NVMe 固态"), value: nvmeDrive?.tempC ? `${nvmeDrive.tempC}°C` : "—", tone: "text-[var(--u5-ok)]" },
-    {
-      label: tr("PWM 占空比"),
-      value:
-        fan?.available && fan.mode === "auto" && fan.rpm === 0 && fan.dutyPct === 0
-          ? tr("自动停转")
-          : fan?.available && Number.isFinite(fan.dutyPct)
-            ? `${fan.dutyPct}%`
-            : "—",
-      tone: "text-[var(--u5-blue)]",
-    },
-  ];
+  const thermalList = (snap.router.thermalSensors ?? []).filter(
+    (s) => typeof s.tempC === "number" && Number.isFinite(s.tempC) && s.tempC > 0,
+  );
+  const sensorRows =
+    thermalList.length > 0
+      ? thermalList.slice(0, 6).map((s) => ({
+          label: s.label,
+          value: `${Math.round(s.tempC)}°C`,
+          tone:
+            s.tempC >= (s.critC ?? 80)
+              ? "text-[var(--u5-bad)]"
+              : s.tempC >= (s.maxC ?? 68)
+                ? "text-[var(--u5-warn)]"
+                : "text-[var(--u5-ok)]",
+        }))
+      : [
+          {
+            label: tr("CPU 封装"),
+            value: typeof snap.router.tempC === "number" ? `${snap.router.tempC}°C` : "—",
+            tone:
+              typeof snap.router.tempC !== "number"
+                ? "text-[var(--u5-ink-3)]"
+                : snap.router.tempC >= 70
+                  ? "text-[var(--u5-warn)]"
+                  : "text-[var(--u5-ok)]",
+          },
+          { label: "CPU PECI", value: fan?.cpuPeciC ? `${fan.cpuPeciC}°C` : "—", tone: "text-[var(--u5-ink)]" },
+          { label: tr("主板温度"), value: fan?.boardTempC ? `${fan.boardTempC}°C` : "—", tone: "text-[var(--u5-ink)]" },
+          {
+            label: tr("VRM 供电"),
+            value: fan?.vrmTempC ? `${fan.vrmTempC}°C` : "—",
+            tone: (fan?.vrmTempC ?? 0) >= 65 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ink)]",
+          },
+          { label: tr("NVMe 固态"), value: nvmeDrive?.tempC ? `${nvmeDrive.tempC}°C` : "—", tone: "text-[var(--u5-ok)]" },
+          {
+            label: tr("PWM 占空比"),
+            value:
+              fan?.available && fan.mode === "auto" && fan.rpm === 0 && fan.dutyPct === 0
+                ? tr("自动停转")
+                : fan?.available && Number.isFinite(fan.dutyPct)
+                  ? `${fan.dutyPct}%`
+                  : "—",
+            tone: "text-[var(--u5-blue)]",
+          },
+        ];
 
   const usbDevByPort = new Map((io?.usbDevices ?? []).map((u) => [u.portLabel ?? "", u.name]));
-  const frontIoItems = [
-    ...(io?.usb3Slots ?? []).map((s) => ({
-      label: s.portLabel,
-      active: s.state === "connected",
-      detail: usbDevByPort.get(s.portLabel) || (s.state === "connected" ? tr("已接入") : tr("空闲")),
-    })),
-    ...(io?.usb2Slots ?? []).map((s) => ({
-      label: s.portLabel,
-      active: s.state === "connected",
-      detail: usbDevByPort.get(s.portLabel) || (s.state === "connected" ? tr("已接入") : tr("空闲")),
-    })),
-    { label: "HDMI", active: io?.hdmi === "connected", detail: io?.hdmi === "connected" ? tr("已连接") : tr("未接显示器") },
-    { label: "DisplayPort", active: io?.dp === "connected", detail: io?.dp === "connected" ? tr("已连接") : tr("未接显示器") },
-    {
-      label: `Console (${io?.console || "ttyS0"})`,
-      active: Boolean(io?.consoleActive),
-      detail: io?.consoleActive ? tr("会话活跃") : tr("待机"),
-    },
-  ];
+  const eq13UsbSlots = io?.usbSlots?.length ? io.usbSlots : [...(io?.usb3Slots ?? []), ...(io?.usb2Slots ?? [])];
+  const frontIoItems = isEQ13
+    ? [
+        ...eq13UsbSlots.map((s) => ({
+          label: s.portLabel,
+          active: s.state === "connected",
+          detail: usbDevByPort.get(s.portLabel) || (s.state === "connected" ? tr("已接入") : tr("空闲")),
+        })),
+        { label: "HDMI 1", active: io?.hdmi === "connected", detail: io?.hdmi === "connected" ? tr("已连接") : tr("未接显示器") },
+        { label: "HDMI 2", active: io?.hdmi2 === "connected", detail: io?.hdmi2 === "connected" ? tr("已连接") : tr("未接显示器") },
+        ...(io?.bluetooth?.present
+          ? [
+              {
+                label: `BT (${io.bluetooth.hci})`,
+                active: io.bluetooth.powered,
+                detail: io.bluetooth.powered ? tr("在线") : tr("待机"),
+              },
+            ]
+          : []),
+      ]
+    : [
+        ...(io?.usb3Slots ?? []).map((s) => ({
+          label: s.portLabel,
+          active: s.state === "connected",
+          detail: usbDevByPort.get(s.portLabel) || (s.state === "connected" ? tr("已接入") : tr("空闲")),
+        })),
+        ...(io?.usb2Slots ?? []).map((s) => ({
+          label: s.portLabel,
+          active: s.state === "connected",
+          detail: usbDevByPort.get(s.portLabel) || (s.state === "connected" ? tr("已接入") : tr("空闲")),
+        })),
+        { label: "HDMI", active: io?.hdmi === "connected", detail: io?.hdmi === "connected" ? tr("已连接") : tr("未接显示器") },
+        { label: "DisplayPort", active: io?.dp === "connected", detail: io?.dp === "connected" ? tr("已连接") : tr("未接显示器") },
+        {
+          label: `Console (${io?.console || "ttyS0"})`,
+          active: Boolean(io?.consoleActive),
+          detail: io?.consoleActive ? tr("会话活跃") : tr("待机"),
+        },
+      ];
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-8 lg:border-t lg:border-[var(--u5-hairline)] lg:pt-6">
@@ -138,12 +176,15 @@ export function HardwareSpecsCard({
           </div>
           {!compact && (
             <div className="u5-mono flex flex-wrap items-center justify-between gap-2 pt-1 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-              <span>
-                {tr("活动连接追踪 (Conntrack):")}{" "}
-                <strong className="font-medium text-[var(--u5-ink)]">
-                  {typeof snap.router.conntrackCount === "number" ? snap.router.conntrackCount.toLocaleString() : "—"}
-                </strong>{" "}{tr("条")}
-              </span>
+              {conntrackScope !== "none" && (
+                <span>
+                  {tr("活动连接追踪 (Conntrack):")}{" "}
+                  <strong className="font-medium text-[var(--u5-ink)]">
+                    {typeof snap.router.conntrackCount === "number" ? snap.router.conntrackCount.toLocaleString() : "—"}
+                  </strong>{" "}
+                  {tr("条")}
+                </span>
+              )}
               <span>
                 {tr("连续运行:")}{" "}<strong className="font-medium text-[var(--u5-ink)]">{fmtUptimeZh(snap.router.uptimeSec)}</strong>
               </span>
@@ -178,10 +219,23 @@ export function HardwareSpecsCard({
 
         <dl className="grid grid-cols-1 gap-x-3 gap-y-2 text-[length:var(--u5-fs-sm)] min-[380px]:grid-cols-2 md:gap-x-6">
           {[
-            [tr("处理器"), snap.router.cpuModel],
-            [tr("温控芯片"), fan?.chip || "ITE IT8784E"],
-            [tr("网卡阵列"), "Intel I226-V × 6"],
-            [tr("温控阈值"), fan ? tr("{0}°C 起转 / {1}°C 满速", fan.autoStartC, fan.autoFullC) : "40°C / 75°C"],
+            [tr("处理器"), snap.router.cpuModel || "—"],
+            [tr("温控芯片"), !hasFanControl ? "Beelink MSC 2.0 (EC)" : fan?.chip || "ITE IT8784E"],
+            [
+              tr("网卡阵列"),
+              isEQ13 ? `Intel I226-V × ${snap.ports.length || 2} (2.5GbE)` : "Intel I226-V × 6",
+            ],
+            !hasFanControl
+              ? [
+                  tr("无线与射频"),
+                  io?.wifiAdapter
+                    ? `Intel AX201 (${io.wifiAdapter.iface}) / BT ${io.bluetooth?.hci || "hci0"}`
+                    : "Intel AX201 Wi-Fi 6 / BT 5.2",
+                ]
+              : [
+                  tr("温控阈值"),
+                  fan ? tr("{0}°C 起转 / {1}°C 满速", fan.autoStartC, fan.autoFullC) : "40°C / 75°C",
+                ],
           ].map(([label, value]) => (
             <div key={label} className="flex min-w-0 flex-col gap-1 border-b border-[var(--u5-hairline)] py-1.5 md:flex-row md:items-center md:justify-between md:gap-2">
               <dt className="shrink-0 text-[var(--u5-ink-3)]">{label}</dt>

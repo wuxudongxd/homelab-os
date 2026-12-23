@@ -272,6 +272,7 @@ interface BluetoothRowProps {
   device: BluetoothDevice;
   open: boolean;
   gatewayLabel: string;
+  showRssi?: boolean;
   onToggle: () => void;
   aliasSlot: React.ReactNode;
 }
@@ -280,6 +281,7 @@ export function BluetoothDesktopRow({
   device: d,
   open,
   gatewayLabel,
+  showRssi = true,
   onToggle,
   aliasSlot,
 }: BluetoothRowProps) {
@@ -319,16 +321,18 @@ export function BluetoothDesktopRow({
         <td>
           <div className="truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{gatewayLabel}</div>
         </td>
-        <td className="u5-mono">
-          {typeof d.rssi === "number" ? (
-            <span className={`inline-flex items-center font-medium ${bleSignalTextClass(d.rssi)}`}>
-              <SignalBars dbm={d.rssi} />
-              {d.rssi} dBm
-            </span>
-          ) : (
-            <span className="text-[var(--u5-ink-3)]">—</span>
-          )}
-        </td>
+        {showRssi && (
+          <td className="u5-mono">
+            {typeof d.rssi === "number" ? (
+              <span className={`inline-flex items-center font-medium ${bleSignalTextClass(d.rssi)}`}>
+                <SignalBars dbm={d.rssi} />
+                {d.rssi} dBm
+              </span>
+            ) : (
+              <span className="text-[var(--u5-ink-3)]">—</span>
+            )}
+          </td>
+        )}
         <td className="text-[length:var(--u5-fs-sm)]">
           {propSummary ? (
             <span
@@ -347,7 +351,7 @@ export function BluetoothDesktopRow({
       </tr>
       {open && (
         <tr className="bg-[var(--u5-subtle)]/45">
-          <td colSpan={6} className="!py-3.5">
+          <td colSpan={showRssi ? 6 : 5} className="!py-3.5">
             <div className="grid grid-cols-1 gap-4 px-2 lg:grid-cols-2">
               <div className="flex flex-col gap-2.5 text-[length:var(--u5-fs-sm)]">
                 <div className="flex items-center justify-between gap-2">
@@ -413,12 +417,14 @@ export function BluetoothDesktopTable({
   devices,
   openId,
   gatewayName,
+  showRssi = true,
   onToggleId,
   renderAlias,
 }: {
   devices: BluetoothDevice[];
   openId?: string;
   gatewayName: (did?: string) => string;
+  showRssi?: boolean;
   onToggleId: (did: string) => void;
   renderAlias: (device: BluetoothDevice) => React.ReactNode;
 }) {
@@ -426,19 +432,19 @@ export function BluetoothDesktopTable({
     <div className="overflow-x-auto">
       <table className="u5-tbl w-full table-fixed">
         <colgroup>
-          <col style={{ width: "28%" }} />
-          <col style={{ width: "14%" }} />
-          <col style={{ width: "18%" }} />
-          <col style={{ width: "12%" }} />
-          <col style={{ width: "14%" }} />
+          <col style={{ width: showRssi ? "28%" : "32%" }} />
+          <col style={{ width: showRssi ? "14%" : "16%" }} />
+          <col style={{ width: showRssi ? "18%" : "22%" }} />
+          {showRssi && <col style={{ width: "12%" }} />}
+          <col style={{ width: showRssi ? "14%" : "16%" }} />
           <col style={{ width: "14%" }} />
         </colgroup>
         <thead>
           <tr>
             <th>{tr("蓝牙设备")}</th>
-            <th>{tr("协议 / 跳数")}</th>
+            <th>{showRssi ? tr("协议 / 跳数") : tr("协议")}</th>
             <th>{tr("接入蓝牙网关")}</th>
-            <th>{tr("信号强度")}</th>
+            {showRssi && <th>{tr("信号强度")}</th>}
             <th>{tr("近期上报")}</th>
             <th className="text-right">{tr("最近活跃")}</th>
           </tr>
@@ -450,6 +456,7 @@ export function BluetoothDesktopTable({
               device={d}
               open={openId === d.did}
               gatewayLabel={gatewayName(d.gateway)}
+              showRssi={showRssi}
               onToggle={() => onToggleId(d.did)}
               aliasSlot={renderAlias(d)}
             />
@@ -464,6 +471,7 @@ export function BluetoothMobileRow({
   device: d,
   open,
   gatewayLabel,
+  showRssi = true,
   onToggle,
   aliasSlot,
 }: BluetoothRowProps) {
@@ -489,9 +497,11 @@ export function BluetoothMobileRow({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <span className={`u5-mono text-[length:var(--u5-fs-base)] font-medium ${bleSignalTextClass(d.rssi)}`}>
-            {typeof d.rssi === "number" ? `${d.rssi} dBm` : "—"}
-          </span>
+          {showRssi && (
+            <span className={`u5-mono text-[length:var(--u5-fs-base)] font-medium ${bleSignalTextClass(d.rssi)}`}>
+              {typeof d.rssi === "number" ? `${d.rssi} dBm` : "—"}
+            </span>
+          )}
           <ChevronRight
             size={14}
             className={`text-[var(--u5-ink-3)] transition-transform ${open ? "rotate-90" : ""}`}

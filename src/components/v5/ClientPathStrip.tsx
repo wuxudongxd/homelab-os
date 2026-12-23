@@ -1,6 +1,7 @@
 import { tr } from "../../i18n/index.ts";
 import React from "react";
 import { wifiSignalTextClass } from "../../lib/signalTone";
+import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import { HardwareGlyph } from "../HardwareGlyph";
 import { IspCarrierLogo } from "../IspCarrierLogo";
@@ -21,11 +22,21 @@ function HopLine({ hop, className = "" }: { hop: { airNext?: boolean }; classNam
  * Device --(5G -48 dBm)--> Access Point --(2.5G)--> N150 Gateway --(14 ms)--> ISP
  */
 export function ClientPathStrip({ client, snap, compact }: ClientPathStripProps) {
+  const caps = resolveCapabilities(snap);
+  const gwRouter = snap.gatewayRouter;
+  const dualNode = isDualNodeMode(caps) && Boolean(gwRouter);
   const isWired = client.band === "wired";
   const matchedAp = client.uplinkNodeId
     ? snap.apNodes.find((a) => a.id === client.uplinkNodeId)
     : undefined;
-  const apName = isWired
+  const apIsGateway =
+    dualNode &&
+    gwRouter &&
+    (!matchedAp ||
+      (matchedAp.ip && matchedAp.ip === gwRouter.ip) ||
+      (matchedAp.mac && gwRouter.mac && matchedAp.mac.toUpperCase() === gwRouter.mac.toUpperCase()) ||
+      (snap.apNodes.length <= 1 && !/mesh/i.test(`${matchedAp.model} ${matchedAp.backhaul}`)));
+  const apName = isWired || apIsGateway
     ? ""
     : matchedAp?.name ||
       client.uplinkLabel ||
@@ -52,15 +63,25 @@ export function ClientPathStrip({ client, snap, compact }: ClientPathStripProps)
       : tr("上联"));
 
   const wanOffline = snap.wanOnline === false;
-  const ispName = snap.router?.ispDisplay || snap.router?.ispName || tr("运营商 WAN");
+  const ispName =
+    snap.router?.modemLabel ||
+    snap.router?.ispDisplay ||
+    (dualNode ? tr("光猫 / WAN") : snap.router?.ispName || tr("运营商 WAN"));
+  const useModemGlyph =
+    dualNode ||
+    Boolean(snap.router?.modemLabel) ||
+    !snap.router?.ispCarrierId ||
+    snap.router?.ispCarrierId === "other";
   const wanPingMs = carrierHopMs(snap);
   const wanPing = wanOffline ? tr("离线") : wanPingMs > 0 ? fmtHop(wanPingMs) : "—";
   const wanLinkTone: "ok" | "muted" | "bad" = wanOffline ? "bad" : wanPingMs > 0 ? "ok" : "muted";
 
-  const gwHost =
-    typeof window !== "undefined" && /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname)
+  const gwHost = dualNode && gwRouter?.ip
+    ? gwRouter.ip
+    : typeof window !== "undefined" && /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname)
       ? window.location.hostname
       : snap.router.gatewayIp || "—";
+  const gwTitle = dualNode && gwRouter ? gwRouter.name || gwRouter.model : tr("主路由");
 
   const hasSignal = !isWired && client.online && typeof client.signalDbm === "number" && client.signalDbm < 0;
 
@@ -102,17 +123,27 @@ export function ClientPathStrip({ client, snap, compact }: ClientPathStripProps)
         ]
       : []),
     {
-      icon: (size) => <HardwareGlyph kind="gateway" ports={snap.ports} size={size} />,
-      title: tr("主路由"),
+      icon: (size) =>
+        dualNode ? (
+          <HardwareGlyph kind="router-be3600" size={size} />
+        ) : (
+          <HardwareGlyph kind="gateway" ports={snap.ports} chassisProfile={caps.chassisProfile} size={size} />
+        ),
+      title: gwTitle,
       sub: [gwHost],
       linkNext: wanPing,
-      tone: "ok",
+      tone: dualNode && gwRouter && !gwRouter.online ? "muted" : "ok",
       linkTone: wanLinkTone,
     },
     {
-      icon: (size) => <IspCarrierLogo carrierId={snap.router?.ispCarrierId} size={size === "md" ? 40 : 30} />,
+      icon: (size) =>
+        useModemGlyph ? (
+          <HardwareGlyph kind="modem-ont" size={size} />
+        ) : (
+          <IspCarrierLogo carrierId={snap.router?.ispCarrierId} size={size === "md" ? 40 : 30} />
+        ),
       title: ispName,
-      sub: [wanOffline ? tr("离线") : snap.router?.wanIp || tr("外网出口")],
+      sub: [wanOffline ? tr("离线") : snap.router?.wanIp || gwRouter?.wanIp || tr("外网出口")],
       tone: wanOffline ? "bad" : "ok",
     },
   ];

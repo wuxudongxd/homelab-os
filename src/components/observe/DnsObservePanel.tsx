@@ -211,18 +211,32 @@ function Rewrites({ live }: { live: boolean }) {
 }
 
 /** Mounted only while the DNS diagnostics drawer is open, so closing it stops both polling and capture. */
-export function DnsObservePanel({ snap, live }: { snap: NetworkSnapshot; live: boolean }) {
-  const [tab, setTab] = useState<"stream" | "rewrites">("stream");
+export function DnsObservePanel({
+  snap,
+  live,
+  showStream = true,
+  showRewrites = true,
+}: {
+  snap: NetworkSnapshot;
+  live: boolean;
+  showStream?: boolean;
+  showRewrites?: boolean;
+}) {
+  const [tab, setTab] = useState<"stream" | "rewrites">(showStream ? "stream" : "rewrites");
+  if (!showStream && !showRewrites) return null;
+  const activeTab: "stream" | "rewrites" =
+    tab === "stream" && showStream ? "stream" : showRewrites ? "rewrites" : "stream";
+  const options: Array<{ id: "stream" | "rewrites"; label: string }> = [
+    ...(showStream ? [{ id: "stream" as const, label: tr("查询流") }] : []),
+    ...(showRewrites ? [{ id: "rewrites" as const, label: tr("改写") }] : []),
+  ];
   return (
     <section className="ui-panel overflow-hidden" aria-label={tr("DNS 查询与改写")}>
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 ui-hairline-b">
-        <h3 className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{tab === "stream" ? tr("dnsmasq 查询流") : tr("本地 DNS 改写")}</h3>
-        <CapsuleSeg value={tab} onChange={setTab} options={[
-          { id: "stream", label: tr("查询流") },
-          { id: "rewrites", label: tr("改写") },
-        ]} />
+        <h3 className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{activeTab === "stream" ? tr("dnsmasq 查询流") : tr("本地 DNS 改写")}</h3>
+        {options.length > 1 && <CapsuleSeg value={activeTab} onChange={setTab} options={options} />}
       </div>
-      {tab === "stream" ? <QueryStream snap={snap} live={live} /> : <Rewrites live={live} />}
+      {activeTab === "stream" ? <QueryStream snap={snap} live={live} /> : <Rewrites live={live} />}
     </section>
   );
 }
