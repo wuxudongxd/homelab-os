@@ -11,7 +11,9 @@ import type {
   NetworkSnapshot,
   PlatformCapabilities,
   PlatformMode,
+  SpecialNodeTelemetry,
   StorageDrive,
+  TailscalePeerInfo,
   ThermalSensor,
 } from "../../types/network.ts";
 
@@ -177,6 +179,7 @@ export interface LiveTelemetryPayload {
     clientsWired?: number;
     online?: boolean;
   }>;
+  specialNodes?: SpecialNodeTelemetry[];
   system: {
     host: string;
     model?: string;
@@ -362,9 +365,12 @@ export interface LiveTelemetryPayload {
     ip?: string;
     subnet?: string;
     version?: string;
+    selfHostName?: string;
+    selfRelay?: string;
     peersOnline?: number;
     directPeers?: number;
     relayPeers?: number;
+    peers?: TailscalePeerInfo[];
     rxMbps?: number;
     txMbps?: number;
   };

@@ -11,6 +11,7 @@ import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../stor
 import { isFnosMode, isSettingSectionVisible, resolveCapabilities } from "../../engine/capabilities.ts";
 import { PortForwardPanel } from "../control/PortForwardPanel";
 import { UpnpAudit } from "../control/GatewayControls";
+import { GatewaySecurityCard } from "../gateway/GatewaySecurityCard";
 import { CrontabPanel } from "../tools/CrontabPanel";
 import { SnapshotPanel } from "../tools/SnapshotPanel";
 import { MobileGlassHeader } from "./UniFiPrimitives";
@@ -312,6 +313,7 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, snap: sna
               </>
             }
             crontabSlot={<CrontabPanel writable={caps.crontabWrite} />}
+            gatewaySecuritySlot={<GatewaySecurityCard />}
             systemBackupSlot={systemBackupSlot}
             systemMaintenanceSlot={systemMaintenanceSlot}
           />

@@ -50,8 +50,8 @@ func TestGatewayRouterAndAdditiveContracts(t *testing.T) {
 	if got := reflect.TypeOf(GatewayRouterPort{}).NumField(); got != 7 {
 		t.Fatalf("GatewayRouterPort field count = %d, want 7", got)
 	}
-	if got := reflect.TypeOf(GatewayRouterTelemetry{}).NumField(); got != 42 {
-		t.Fatalf("GatewayRouterTelemetry field count = %d, want 42", got)
+	if got := reflect.TypeOf(GatewayRouterTelemetry{}).NumField(); got != 45 {
+		t.Fatalf("GatewayRouterTelemetry field count = %d, want 45", got)
 	}
 	if got := reflect.TypeOf(PlatformCapabilities{}).NumField(); got != 53 {
 		t.Fatalf("PlatformCapabilities field count = %d, want 53", got)

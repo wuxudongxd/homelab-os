@@ -126,10 +126,13 @@ type GatewayRouterTelemetry struct {
 	MLOSupport    bool                `json:"mloSupport,omitempty"`
 	MLOEnabled    bool                `json:"mloEnabled,omitempty"`
 	Ports         []GatewayRouterPort `json:"ports,omitempty"`
-	PortForwards  int                 `json:"portForwards,omitempty"`
-	DMZEnabled    bool                `json:"dmzEnabled,omitempty"`
-	UPnPEnabled   bool                `json:"upnpEnabled,omitempty"`
-	QoSEnabled    bool                `json:"qosEnabled,omitempty"`
+	PortForwards     int                 `json:"portForwards,omitempty"`
+	DMZEnabled       bool                `json:"dmzEnabled,omitempty"`
+	UPnPEnabled      bool                `json:"upnpEnabled,omitempty"`
+	QoSEnabled       bool                `json:"qosEnabled,omitempty"`
+	LedOn            *bool               `json:"ledOn,omitempty"`
+	GuestWifiEnabled *bool               `json:"guestWifiEnabled,omitempty"`
+	GuestWifiSsid    string              `json:"guestWifiSsid,omitempty"`
 }
 
 type HardwareIOTelemetry struct {
@@ -374,12 +377,54 @@ type MihomoTelemetry struct {
 	RuleProviders    []MihomoRuleProvider       `json:"ruleProviders,omitempty"`
 }
 
+type TailscalePeerInfo struct {
+	HostName string `json:"hostName"`
+	OS       string `json:"os,omitempty"`
+	IP       string `json:"ip,omitempty"`
+	Online   bool   `json:"online"`
+	Active   bool   `json:"active,omitempty"`
+	Direct   bool   `json:"direct"`
+	Relay    string `json:"relay,omitempty"`
+	LastSeen string `json:"lastSeen,omitempty"`
+}
+
 type TailscaleTelemetry struct {
-	Online      bool   `json:"online"`
-	IP          string `json:"ip"`
-	Version     string `json:"version"`
-	DirectPeers int    `json:"directPeers"`
-	RelayPeers  int    `json:"relayPeers"`
+	Online       bool                `json:"online"`
+	IP           string              `json:"ip"`
+	Version      string              `json:"version"`
+	SelfHostName string              `json:"selfHostName,omitempty"`
+	SelfRelay    string              `json:"selfRelay,omitempty"`
+	DirectPeers  int                 `json:"directPeers"`
+	RelayPeers   int                 `json:"relayPeers"`
+	Peers        []TailscalePeerInfo `json:"peers,omitempty"`
+}
+
+type SpecialNodeTelemetry struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Role      string   `json:"role"` // "game-accelerator" | "bridge" | "nas"
+	Label     string   `json:"label,omitempty"`
+	IP        string   `json:"ip"`
+	MAC       string   `json:"mac,omitempty"`
+	Online    bool     `json:"online"`
+	LatencyMs *float64 `json:"latencyMs,omitempty"`
+}
+
+type HardwareHistoryPoint struct {
+	Ts           int64    `json:"ts"`
+	CPUTempC     *float64 `json:"cpuTempC,omitempty"`
+	NVMe1TempC   *float64 `json:"nvme1TempC,omitempty"`
+	NVMe2TempC   *float64 `json:"nvme2TempC,omitempty"`
+	CPUPct       *float64 `json:"cpuPct,omitempty"`
+	MemPct       *float64 `json:"memPct,omitempty"`
+	DiskReadMBs  *float64 `json:"diskReadMBs,omitempty"`
+	DiskWriteMBs *float64 `json:"diskWriteMBs,omitempty"`
+}
+
+type HardwareHistoryResponse struct {
+	OK      bool                   `json:"ok"`
+	StepSec int                    `json:"stepSec"`
+	Points  []HardwareHistoryPoint `json:"points"`
 }
 
 type HostServiceTelemetry struct {
@@ -441,8 +486,9 @@ type TelemetrySnapshot struct {
 	ActiveApps    *ActiveAppsSummary      `json:"activeApps,omitempty"`
 	Traffic24h *TrafficTotals     `json:"traffic24h,omitempty"`
 	WANRates   []RateSample       `json:"wanRates"`
-	WANHours   []WANHour          `json:"wanHours"`
-	APNodes    []APNodeTelemetry  `json:"apNodes,omitempty"`
+	WANHours     []WANHour              `json:"wanHours"`
+	APNodes      []APNodeTelemetry      `json:"apNodes,omitempty"`
+	SpecialNodes []SpecialNodeTelemetry `json:"specialNodes,omitempty"`
 	Mode       string             `json:"mode"`
 	Compact    bool               `json:"compact,omitempty"`
 	Timestamp  int64              `json:"timestamp"`

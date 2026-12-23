@@ -1,5 +1,5 @@
 import { tr } from "../../../i18n/index.ts";
-import type { ApRadioNode, ClientDevice } from "../../../types/network";
+import type { ApRadioNode, ClientDevice, SpatialDeviceStatus } from "../../../types/network";
 import type { ApCoordsMap, ApPinCoord, CalibratedBandField, WallKind, WallSeg } from "../../../engine/rfCalibration";
 import { classifyWifiRssi, wifiSignalLabel, wifiSignalTextClass } from "../../../lib/signalTone.ts";
 
@@ -8,7 +8,12 @@ export const PAD_Y = 22;
 
 export type HeatBand = "5g" | "2.4g" | "off";
 export type FloorplanViewMode = "browse" | "survey";
+export type FloorplanLayerMode = "rf" | "spatial";
 export type RoomTint = "living" | "bedroom" | "wet" | "balcony" | "hall";
+
+export interface NamedPinCoord extends ApPinCoord {
+  label?: string;
+}
 
 export interface RoomDef {
   id: string;
@@ -31,6 +36,8 @@ export interface FloorplanLayoutConfig {
   walls: WallSeg[];
   defaultApPins?: ApCoordsMap;
   gatewayPin?: ApPinCoord;
+  hostPin?: NamedPinCoord;
+  modemPin?: NamedPinCoord;
 }
 
 export interface FloorplanStageMetrics {
@@ -66,6 +73,13 @@ function parsePinCoord(v: unknown): ApPinCoord | null {
   const y = v.y;
   if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   return { x, y };
+}
+
+function parseNamedPinCoord(v: unknown): NamedPinCoord | undefined {
+  const base = parsePinCoord(v);
+  if (!base || !isPlainObject(v)) return undefined;
+  const label = typeof v.label === "string" && v.label.trim() ? v.label.trim() : undefined;
+  return label ? { ...base, label } : base;
 }
 
 export function parsePinsRecord(raw: unknown): ApCoordsMap {
@@ -144,6 +158,8 @@ export function parseFloorplanLayout(raw: unknown): FloorplanLayoutConfig | null
 
   const parsedDefaultPins = parsePinsRecord(raw.defaultApPins);
   const gatewayPin = parsePinCoord(raw.gatewayPin) || undefined;
+  const hostPin = parseNamedPinCoord(raw.hostPin);
+  const modemPin = parseNamedPinCoord(raw.modemPin);
 
   return {
     version: 1,
@@ -154,7 +170,77 @@ export function parseFloorplanLayout(raw: unknown): FloorplanLayoutConfig | null
     walls,
     defaultApPins: Object.keys(parsedDefaultPins).length > 0 ? parsedDefaultPins : undefined,
     gatewayPin,
+    ...(hostPin ? { hostPin } : {}),
+    ...(modemPin ? { modemPin } : {}),
   };
+}
+
+/** Resolve millimeter floorplan coordinates for a spatial device from explicit coords or its room probe point. */
+export function resolveSpatialDevicePos(
+  dev: SpatialDeviceStatus,
+  layout: Pick<FloorplanLayoutConfig, "rooms">,
+): ApPinCoord | null {
+  if (
+    typeof dev.xMm === "number" &&
+    typeof dev.yMm === "number" &&
+    Number.isFinite(dev.xMm) &&
+    Number.isFinite(dev.yMm) &&
+    (dev.xMm > 0 || dev.yMm > 0)
+  ) {
+    return { x: dev.xMm, y: dev.yMm };
+  }
+  if (dev.roomId) {
+    const room = layout.rooms.find((r) => r.id === dev.roomId);
+    if (room) return { x: room.probePos[0], y: room.probePos[1] };
+  }
+  return null;
+}
+
+export interface GroupedSpatialDevices {
+  doors: SpatialDeviceStatus[];
+  lights: SpatialDeviceStatus[];
+  powerClimates: SpatialDeviceStatus[];
+  appliances: SpatialDeviceStatus[];
+  speakers: SpatialDeviceStatus[];
+  routerLeds: SpatialDeviceStatus[];
+  litRoomIds: Set<string>;
+}
+
+/** Partition read-only spatial devices by functional category for both SVG overlay and summary list. */
+export function groupSpatialDevices(devices: SpatialDeviceStatus[]): GroupedSpatialDevices {
+  const doors: SpatialDeviceStatus[] = [];
+  const lights: SpatialDeviceStatus[] = [];
+  const powerClimates: SpatialDeviceStatus[] = [];
+  const appliances: SpatialDeviceStatus[] = [];
+  const speakers: SpatialDeviceStatus[] = [];
+  const routerLeds: SpatialDeviceStatus[] = [];
+  const litRoomIds = new Set<string>();
+
+  for (const d of devices) {
+    switch (d.kind) {
+      case "door":
+        doors.push(d);
+        break;
+      case "light":
+        lights.push(d);
+        if (d.active && d.roomId) litRoomIds.add(d.roomId);
+        break;
+      case "climate":
+      case "power-plug":
+        powerClimates.push(d);
+        break;
+      case "appliance":
+        appliances.push(d);
+        break;
+      case "speaker":
+        speakers.push(d);
+        break;
+      case "router-led":
+        routerLeds.push(d);
+        break;
+    }
+  }
+  return { doors, lights, powerClimates, appliances, speakers, routerLeds, litRoomIds };
 }
 
 export function loadStoredLayout(): FloorplanLayoutConfig | null {

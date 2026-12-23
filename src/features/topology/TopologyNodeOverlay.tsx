@@ -149,8 +149,17 @@ export function TopologyNodeOverlay({
                   count={node.collapsedCount}
                 />
                 {!isSsidNode && (
-                  <span className="mt-1 max-w-[108px] md:max-w-[144px] truncate whitespace-nowrap text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)] group-hover:text-[var(--u5-blue)]">
-                    {narrow ? node.title.replace("Internet (WAN)", "WAN") : node.title}
+                  <span className="mt-1 inline-flex max-w-[116px] md:max-w-[152px] items-center justify-center gap-1 text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)] group-hover:text-[var(--u5-blue)]">
+                    <span className="truncate whitespace-nowrap">
+                      {narrow ? node.title.replace("Internet (WAN)", "WAN") : node.title}
+                    </span>
+                    {node.specialRole && (
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          node.online ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-offline)]"
+                        }`}
+                      />
+                    )}
                   </span>
                 )}
                 {!isSsidNode && node.subtitle && (
@@ -158,15 +167,27 @@ export function TopologyNodeOverlay({
                     {node.subtitle}
                   </span>
                 )}
-                {node.kind !== "isp" && node.kind !== "modem-ont" && (
-                  <div className="mt-0.5 flex items-center gap-1 md:gap-1.5 whitespace-nowrap u5-mono text-[length:var(--u5-fs-xs)]">
-                    <span className={isIdle ? "text-[var(--u5-ink-3)]/60" : "text-[var(--rate-up)]"}>
-                      ↑{rateLabel(node.txMbps, narrow)}
-                    </span>
-                    <span className={isIdle ? "text-[var(--u5-ink-3)]/60" : "text-[var(--rate-down)]"}>
-                      ↓{rateLabel(node.rxMbps, narrow)}
+                {node.specialRole ? (
+                  <div className="mt-0.5 whitespace-nowrap u5-mono text-[length:var(--u5-fs-xs)]">
+                    <span className={node.online ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"}>
+                      {node.online
+                        ? typeof node.latencyMs === "number" && Number.isFinite(node.latencyMs)
+                          ? `${Math.round(node.latencyMs)} ms`
+                          : tr("在线")
+                        : tr("离线")}
                     </span>
                   </div>
+                ) : (
+                  node.kind !== "isp" && node.kind !== "modem-ont" && (
+                    <div className="mt-0.5 flex items-center gap-1 md:gap-1.5 whitespace-nowrap u5-mono text-[length:var(--u5-fs-xs)]">
+                      <span className={isIdle ? "text-[var(--u5-ink-3)]/60" : "text-[var(--rate-up)]"}>
+                        ↑{rateLabel(node.txMbps, narrow)}
+                      </span>
+                      <span className={isIdle ? "text-[var(--u5-ink-3)]/60" : "text-[var(--rate-down)]"}>
+                        ↓{rateLabel(node.rxMbps, narrow)}
+                      </span>
+                    </div>
+                  )
                 )}
               </button>
             </div>

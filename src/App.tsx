@@ -439,7 +439,12 @@ export function App() {
         dark={dark}
         onToggleTheme={toggleTheme}
         onSearchGo={goToSearchTarget}
-        statusBar={<ControlStatusBar onOpenDevice={handleOpenDeviceByMac} />}
+        statusBar={
+          <ControlStatusBar
+            onOpenDevice={handleOpenDeviceByMac}
+            onNavigateTab={(tab, subTab) => selectModule(tab, subTab)}
+          />
+        }
       >
         {!liveReady ? (
           <div className="flex min-h-[60vh] flex-col items-center justify-center gap-2 p-8 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-3)]">

@@ -6,13 +6,14 @@ import {
 } from "./v5/KubaiIcons";
 import { InspectorDialog } from "./clients/ClientUi";
 import { resolveCapabilities } from "../engine/capabilities";
-import type { NetworkSnapshot } from "../types/network";
+import type { FloorplanSpatialPayload, NetworkSnapshot } from "../types/network";
 import {
   captureFloorplanSurvey,
   deleteFloorplanSurvey,
   fetchFloorplanConfig,
   fetchFloorplanLayout,
   fetchFloorplanPresence,
+  fetchFloorplanSpatial,
   saveFloorplanPins,
   type FloorplanPresenceSensor,
   type FloorplanSurveyRecord,
@@ -40,6 +41,7 @@ import {
   loadSurveyClientMac,
   parseFloorplanLayoutFile,
   resolveApPinsForLayout,
+  type FloorplanLayerMode,
   type FloorplanLayoutConfig,
   type FloorplanViewMode,
   type HeatBand,
@@ -51,6 +53,7 @@ import {
   FloorplanPresencePanel,
   FloorplanWeakClientsList,
 } from "../features/topology/floorplan/FloorplanLegend";
+import { FloorplanSpatialPanel } from "../features/topology/floorplan/FloorplanSpatialPanel";
 import { FloorplanSvgCanvas } from "../features/topology/floorplan/FloorplanSvgCanvas";
 
 function FloorplanEmptyState({
@@ -121,11 +124,18 @@ export function HomeFloorplan({
     const stored = loadStoredLayout();
     return { custom: stored, server: null, loading: !stored, error: null };
   });
-  const [ui, setUi] = useState<{ heatBand: HeatBand; viewMode: FloorplanViewMode; savedNotice: string | null }>({
+  const [ui, setUi] = useState<{
+    layerMode: FloorplanLayerMode;
+    heatBand: HeatBand;
+    viewMode: FloorplanViewMode;
+    savedNotice: string | null;
+  }>({
+    layerMode: "rf",
     heatBand: "5g",
     viewMode: "browse",
     savedNotice: null,
   });
+  const [spatial, setSpatial] = useState<FloorplanSpatialPayload | null>(null);
   const [pinState, setPinState] = useState<{ local: ApCoordsMap; remote: ApCoordsMap | null }>(() => ({
     local: loadPinsMap(),
     remote: null,
@@ -182,6 +192,25 @@ export function HomeFloorplan({
         activeCtrl = null;
       },
       4000,
+      live,
+    );
+  }, [live]);
+
+  useEffect(() => {
+    let activeCtrl: AbortController | null = null;
+    return pollVisible(
+      async () => {
+        activeCtrl?.abort();
+        const ctrl = new AbortController();
+        activeCtrl = ctrl;
+        const res = await fetchFloorplanSpatial(ctrl.signal);
+        if (!ctrl.signal.aborted && res) setSpatial(res);
+      },
+      () => {
+        activeCtrl?.abort();
+        activeCtrl = null;
+      },
+      5000,
       live,
     );
   }, [live]);
@@ -318,9 +347,12 @@ export function HomeFloorplan({
   const calBadgeText = activeCalSummary.mode === "calibrated" ? tr("实测校准 {0} 点", activeCalSummary.activeCount) : tr("模型推演");
 
   const effectiveViewMode: FloorplanViewMode = walkTestEnabled ? ui.viewMode : "browse";
+  const primaryApIsBe3600 = Boolean(snap.gatewayRouter) || caps.topologyMode === "dual-node";
   const controls = (
     <FloorplanControls
       viewMode={effectiveViewMode}
+      layerMode={ui.layerMode}
+      onLayerModeChange={(layerMode) => setUi((prev) => ({ ...prev, layerMode }))}
       walkTestEnabled={walkTestEnabled}
       heatBand={ui.heatBand}
       onHeatBandChange={(heatBand) => setUi((prev) => ({ ...prev, heatBand }))}
@@ -377,27 +409,37 @@ export function HomeFloorplan({
           <div className="grid gap-4 lg:grid-cols-12">
             <FloorplanSvgCanvas
               layout={layout} metrics={metrics} ports={snap.ports} apNodes={snap.apNodes} primaryApId={primaryApId}
+              primaryApIsBe3600={primaryApIsBe3600} layerMode={ui.layerMode} spatial={spatial}
               pins={resolvedPins} heatBand={ui.heatBand} viewMode={effectiveViewMode} field5g={field5g} field24g={field24g}
               presenceByRoom={presenceByRoom} activeSurveys={activeSurveys} capturingAt={surveyUi.capturingAt} savedNotice={ui.savedNotice}
-              footer={effectiveViewMode === "browse" ? <FloorplanLegend /> : undefined}
+              footer={effectiveViewMode === "browse" && ui.layerMode === "rf" ? <FloorplanLegend /> : undefined}
               onPinsChange={(next) => setPinState((prev) => ({ ...prev, local: next }))} onPinsCommit={persistPins}
               onCapturePoint={(pt) => void handleCapturePoint(pt)} onRemoveSurvey={(id, e) => void handleRemoveSurvey(id, e)}
             />
             <div className="space-y-4 lg:col-span-5">
-              <FloorplanCoverageMatrix roomCoverage={roomCoverage} calMode={activeCalSummary.mode} calBadgeText={calBadgeText} apNodes={snap.apNodes} />
-              <FloorplanPresencePanel sensors={presence.sensors} nowSec={presence.nowSec} />
-              {caps.radioPerClientRssi && (
-                <section className="ui-panel overflow-hidden">
-                  <div className="flex items-center justify-between gap-2 px-4 py-3 ui-hairline-b">
-                    <h3 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-                      {tr("弱信号设备")}{" "}<span className="whitespace-nowrap">(&lt;-65 dBm)</span>
-                    </h3>
-                    <span className="shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-warn)]">
-                      {tr("{0} 台", weakClients.length)}
-                    </span>
-                  </div>
-                  <FloorplanWeakClientsList weakClients={weakClients} onSelectClient={onSelectClient} />
-                </section>
+              {ui.layerMode === "spatial" ? (
+                <>
+                  <FloorplanSpatialPanel spatial={spatial} layout={layout} />
+                  <FloorplanPresencePanel sensors={presence.sensors} nowSec={presence.nowSec} />
+                </>
+              ) : (
+                <>
+                  <FloorplanCoverageMatrix roomCoverage={roomCoverage} calMode={activeCalSummary.mode} calBadgeText={calBadgeText} apNodes={snap.apNodes} />
+                  <FloorplanPresencePanel sensors={presence.sensors} nowSec={presence.nowSec} />
+                  {caps.radioPerClientRssi && (
+                    <section className="ui-panel overflow-hidden">
+                      <div className="flex items-center justify-between gap-2 px-4 py-3 ui-hairline-b">
+                        <h3 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+                          {tr("弱信号设备")}{" "}<span className="whitespace-nowrap">(&lt;-65 dBm)</span>
+                        </h3>
+                        <span className="shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-warn)]">
+                          {tr("{0} 台", weakClients.length)}
+                        </span>
+                      </div>
+                      <FloorplanWeakClientsList weakClients={weakClients} onSelectClient={onSelectClient} />
+                    </section>
+                  )}
+                </>
               )}
             </div>
           </div>

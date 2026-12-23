@@ -9,6 +9,7 @@ export type GlyphKind =
   | "gateway"
   | "router-be3600"
   | "homelab-eq13"
+  | "game-accelerator"
   | "ap"
   | "mesh"
   | "proxy-node"
@@ -383,6 +384,43 @@ export function HardwareGlyph({
 
       case "homelab-eq13":
         return <EQ13Chassis size={{ xs: 28, sm: 36, md: 68, lg: 108 }[size]} ports={ports} />;
+
+      case "game-accelerator":
+        // Compact matte-obsidian gaming/accelerator side-router box with cyan accent light bar & directional chevron mark
+        return (
+          <svg viewBox="0 0 64 56" className="h-11 w-11 drop-shadow-[0_4px_7px_rgba(15,23,42,0.28)]">
+            <defs>
+              <linearGradient id="hgAccelTop" x1="0.1" y1="0" x2="0.9" y2="1">
+                <stop offset="0%" stopColor="#334155" />
+                <stop offset="55%" stopColor="#1e293b" />
+                <stop offset="100%" stopColor="#0f172a" />
+              </linearGradient>
+              <linearGradient id="hgAccelFront" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#111827" />
+                <stop offset="50%" stopColor="#1f2937" />
+                <stop offset="100%" stopColor="#0b1120" />
+              </linearGradient>
+              <linearGradient id="hgAccelBar" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#0ea5e9" />
+                <stop offset="55%" stopColor="#38bdf8" />
+                <stop offset="100%" stopColor="#6366f1" />
+              </linearGradient>
+            </defs>
+            {/* Floating dark pedestal shadow */}
+            <polygon points="10,41 54,41 50,45 14,45" fill="#020617" opacity="0.55" />
+            {/* Sleek beveled octagonal top deck */}
+            <polygon points="14,14 50,14 58,28 6,28" fill="url(#hgAccelTop)" stroke="#475569" strokeWidth="0.7" strokeLinejoin="round" />
+            {/* Front beveled face */}
+            <polygon points="6,28 58,28 54,41 10,41" fill="url(#hgAccelFront)" stroke="#334155" strokeWidth="0.7" strokeLinejoin="round" />
+            {/* Top specular rim */}
+            <line x1="8" y1="28" x2="56" y2="28" stroke="#94a3b8" strokeOpacity="0.42" strokeWidth="0.8" />
+            {/* Minimalist double-chevron speed mark on top deck */}
+            <path d="M27 18.5L31.5 21L27 23.5M33.5 18.5L38 21L33.5 23.5" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" opacity="0.9" />
+            {/* Front signature cyan-indigo luminous status bar */}
+            <rect x="18" y="33.2" width="28" height="2.6" rx="1.3" fill="url(#hgAccelBar)" />
+            <circle cx="13.5" cy="34.5" r="1.2" fill="#22c55e" />
+          </svg>
+        );
 
       case "ap":
       case "router-ap":

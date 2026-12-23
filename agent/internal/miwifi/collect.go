@@ -91,6 +91,10 @@ func (c *HTTPClient) FetchStatus(ctx context.Context) (*RouterStatus, error) {
 			MaxDownSpeed FlexInt64  `json:"maxdownloadspeed"`
 			MaxUpSpeed   FlexInt64  `json:"maxuploadspeed"`
 		} `json:"wan"`
+		Dev []struct {
+			MAC    string    `json:"mac"`
+			Online FlexInt64 `json:"online"`
+		} `json:"dev"`
 	}
 	if err := c.doAuthGet(ctx, "misystem/status", nil, &raw); err != nil {
 		return nil, err
@@ -128,6 +132,15 @@ func (c *HTTPClient) FetchStatus(ctx context.Context) (*RouterStatus, error) {
 	if raw.Temperature > 0 {
 		t := float64(raw.Temperature)
 		st.TempC = &t
+	}
+	if len(raw.Dev) > 0 {
+		st.DevOnlineSec = make(map[string]int64, len(raw.Dev))
+		for _, d := range raw.Dev {
+			mac := strings.ToUpper(sysx.NormalizeMAC(d.MAC))
+			if mac != "" && int64(d.Online) > 0 {
+				st.DevOnlineSec[mac] = int64(d.Online)
+			}
+		}
 	}
 	return st, nil
 }
@@ -239,8 +252,12 @@ func (c *HTTPClient) FetchClients(ctx context.Context) ([]RouterClient, []DHCPBi
 		if mac == "" {
 			continue
 		}
-		ip := pickDeviceIP(item.IP)
+		ip, ipOnline := pickDeviceIPAndOnline(item.IP)
 		band := classifyClientBand(int(item.Type), "")
+		uptimeSec := max(int64(item.Statistics.Online), 0)
+		if uptimeSec == 0 && ipOnline > 0 {
+			uptimeSec = ipOnline
+		}
 		byMAC[mac] = &RouterClient{
 			MAC:             mac,
 			IP:              ip,
@@ -253,7 +270,7 @@ func (c *HTTPClient) FetchClients(ctx context.Context) ([]RouterClient, []DHCPBi
 			ParentMAC:       strings.ToUpper(strings.TrimSpace(item.Parent)),
 			WANAllowed:      item.Authority.WAN != 0,
 			FamilyProtected: item.PctlV2 == 1,
-			UptimeSec:       max(int64(item.Statistics.Online), 0),
+			UptimeSec:       uptimeSec,
 			DownBytesSec:    max(int64(item.Statistics.DownSpeed), 0),
 			UpBytesSec:      max(int64(item.Statistics.UpSpeed), 0),
 		}
@@ -280,27 +297,29 @@ func (c *HTTPClient) FetchClients(ctx context.Context) ([]RouterClient, []DHCPBi
 	return clients, bindings, nil
 }
 
-func pickDeviceIP(ips []struct {
+func pickDeviceIPAndOnline(ips []struct {
 	IP        string    `json:"ip"`
 	Active    FlexInt64 `json:"active"`
 	DownSpeed FlexInt64 `json:"downspeed"`
 	UpSpeed   FlexInt64 `json:"upspeed"`
 	Online    FlexInt64 `json:"online"`
-}) string {
+}) (string, int64) {
 	var fallback string
+	var fallbackOnline int64
 	for _, e := range ips {
 		ip := strings.TrimSpace(e.IP)
 		if ip == "" || ip == "0.0.0.0" {
 			continue
 		}
 		if e.Active == 1 {
-			return ip
+			return ip, max(int64(e.Online), 0)
 		}
 		if fallback == "" {
 			fallback = ip
+			fallbackOnline = max(int64(e.Online), 0)
 		}
 	}
-	return fallback
+	return fallback, fallbackOnline
 }
 
 func mergeMacBindClients(byMAC map[string]*RouterClient, raw *rawMacBindInfo) []DHCPBinding {

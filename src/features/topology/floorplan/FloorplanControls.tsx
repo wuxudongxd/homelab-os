@@ -7,10 +7,12 @@ import {
   IconX as X,
 } from "../../../components/v5/KubaiIcons";
 import { CapsuleSeg, UniFiSelect } from "../../../components/v5/UniFiPrimitives";
-import type { FloorplanViewMode, HeatBand } from "./floorplanCalc";
+import type { FloorplanLayerMode, FloorplanViewMode, HeatBand } from "./floorplanCalc";
 
 export function FloorplanControls({
   viewMode,
+  layerMode = "rf",
+  onLayerModeChange,
   walkTestEnabled = true,
   heatBand,
   onHeatBandChange,
@@ -30,6 +32,8 @@ export function FloorplanControls({
   surveyClientOptions,
 }: {
   viewMode: FloorplanViewMode;
+  layerMode?: FloorplanLayerMode;
+  onLayerModeChange?: (mode: FloorplanLayerMode) => void;
   walkTestEnabled?: boolean;
   heatBand: HeatBand;
   onHeatBandChange: (band: HeatBand) => void;
@@ -50,17 +54,32 @@ export function FloorplanControls({
 }) {
   if (viewMode === "browse") {
     return (
-      <div className="flex items-center justify-between gap-2">
-        <CapsuleSeg<HeatBand>
-          className="[&>button]:!px-3"
-          value={heatBand}
-          onChange={onHeatBandChange}
-          options={[
-            { id: "5g", label: "5G" },
-            { id: "2.4g", label: "2.4G" },
-            { id: "off", label: tr("平面") },
-          ]}
-        />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onLayerModeChange && (
+            <CapsuleSeg<FloorplanLayerMode>
+              className="[&>button]:!px-3"
+              value={layerMode}
+              onChange={onLayerModeChange}
+              options={[
+                { id: "rf", label: tr("信号热力") },
+                { id: "spatial", label: tr("空间实景") },
+              ]}
+            />
+          )}
+          {layerMode === "rf" && (
+            <CapsuleSeg<HeatBand>
+              className="[&>button]:!px-3"
+              value={heatBand}
+              onChange={onHeatBandChange}
+              options={[
+                { id: "5g", label: "5G" },
+                { id: "2.4g", label: "2.4G" },
+                { id: "off", label: tr("平面") },
+              ]}
+            />
+          )}
+        </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {isMoved && (
             <button

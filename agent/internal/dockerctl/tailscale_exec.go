@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -30,11 +31,20 @@ func ParseTailscaleStatusJSON(raw []byte) (model.TailscaleTelemetry, bool) {
 		Version      string `json:"Version"`
 		BackendState string `json:"BackendState"`
 		Self         struct {
+			HostName     string   `json:"HostName"`
+			Relay        string   `json:"Relay"`
 			TailscaleIPs []string `json:"TailscaleIPs"`
 		} `json:"Self"`
 		Peer map[string]struct {
-			Online  bool   `json:"Online"`
-			CurAddr string `json:"CurAddr"`
+			HostName     string   `json:"HostName"`
+			DNSName      string   `json:"DNSName"`
+			OS           string   `json:"OS"`
+			TailscaleIPs []string `json:"TailscaleIPs"`
+			Online       bool     `json:"Online"`
+			Active       bool     `json:"Active"`
+			CurAddr      string   `json:"CurAddr"`
+			Relay        string   `json:"Relay"`
+			LastSeen     string   `json:"LastSeen"`
 		} `json:"Peer"`
 	}
 	if err := json.Unmarshal(trimmed, &parsed); err != nil {
@@ -42,18 +52,74 @@ func ParseTailscaleStatusJSON(raw []byte) (model.TailscaleTelemetry, bool) {
 	}
 	out.Version = parsed.Version
 	out.Online = parsed.BackendState == "Running"
+	out.SelfHostName = strings.TrimSpace(parsed.Self.HostName)
+	out.SelfRelay = strings.TrimSpace(parsed.Self.Relay)
 	if len(parsed.Self.TailscaleIPs) > 0 {
 		out.IP = parsed.Self.TailscaleIPs[0]
 	}
-	for _, p := range parsed.Peer {
-		if !p.Online {
-			continue
+	peers := make([]model.TailscalePeerInfo, 0, len(parsed.Peer))
+	for key, p := range parsed.Peer {
+		curAddr := strings.TrimSpace(p.CurAddr)
+		direct := p.Online && curAddr != ""
+		if p.Online {
+			if curAddr != "" {
+				out.DirectPeers++
+			} else {
+				out.RelayPeers++
+			}
 		}
-		if p.CurAddr != "" {
-			out.DirectPeers++
-		} else {
-			out.RelayPeers++
+		host := strings.TrimSpace(p.HostName)
+		if host == "" {
+			if dns := strings.TrimSpace(p.DNSName); dns != "" {
+				host = strings.Split(dns, ".")[0]
+			}
 		}
+		if host == "" {
+			host = key
+			if len(host) > 12 {
+				host = host[:12]
+			}
+		}
+		ip := ""
+		for _, cand := range p.TailscaleIPs {
+			c := strings.TrimSpace(cand)
+			if c != "" && !strings.Contains(c, ":") {
+				ip = c
+				break
+			}
+		}
+		if ip == "" && len(p.TailscaleIPs) > 0 {
+			ip = strings.TrimSpace(p.TailscaleIPs[0])
+		}
+		lastSeen := strings.TrimSpace(p.LastSeen)
+		if strings.HasPrefix(lastSeen, "0001-01-01") {
+			lastSeen = ""
+		}
+		peers = append(peers, model.TailscalePeerInfo{
+			HostName: host,
+			OS:       strings.TrimSpace(p.OS),
+			IP:       ip,
+			Online:   p.Online,
+			Active:   p.Active,
+			Direct:   direct,
+			Relay:    strings.TrimSpace(p.Relay),
+			LastSeen: lastSeen,
+		})
+	}
+	sort.Slice(peers, func(i, j int) bool {
+		if peers[i].Online != peers[j].Online {
+			return peers[i].Online
+		}
+		if peers[i].Active != peers[j].Active {
+			return peers[i].Active
+		}
+		if peers[i].Direct != peers[j].Direct {
+			return peers[i].Direct
+		}
+		return strings.ToLower(peers[i].HostName) < strings.ToLower(peers[j].HostName)
+	})
+	if len(peers) > 0 {
+		out.Peers = peers
 	}
 	return out, true
 }

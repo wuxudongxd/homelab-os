@@ -1,5 +1,5 @@
 import { tr } from "../../i18n/index.ts";
-import type { ClientDevice, DeviceKind, NetworkSnapshot } from "../../types/network.ts";
+import type { ClientDevice, DeviceKind, NetworkSnapshot, SpecialNodeTelemetry } from "../../types/network.ts";
 import { formatClientRate } from "../../engine/formatters.ts";
 
 export type TopologyGroupBy = "type" | "link";
@@ -41,15 +41,58 @@ export interface TopoNode {
   badge?: string;
   badgeColor?: string;
   badgeIcon?: "personal" | "media" | "iot" | "wired" | "wifi";
-  kind: "isp" | "modem-ont" | "gateway" | "router-be3600" | "homelab-eq13" | "ap" | "mesh" | "ssid" | DeviceKind;
+  kind:
+    | "isp"
+    | "modem-ont"
+    | "gateway"
+    | "router-be3600"
+    | "homelab-eq13"
+    | "game-accelerator"
+    | "ap"
+    | "mesh"
+    | "ssid"
+    | DeviceKind;
   carrierId?: string;
   rxMbps?: number;
   txMbps?: number;
   online: boolean;
+  specialRole?: SpecialNodeTelemetry["role"];
+  latencyMs?: number;
   clientId?: string;
   actionKind?: "hardware";
   collapsibleKey?: string;
   collapsedCount?: number;
+}
+
+/** Exclude regular clients matching any configured special topology node by IP or MAC. */
+export function dedupeSpecialNodeClients(
+  clients: ClientDevice[],
+  specialNodes?: SpecialNodeTelemetry[],
+): ClientDevice[] {
+  if (!specialNodes || specialNodes.length === 0) return clients;
+  const ips = new Set<string>();
+  const macs = new Set<string>();
+  for (const n of specialNodes) {
+    const ip = n.ip?.trim();
+    if (ip) ips.add(ip);
+    const mac = n.mac?.trim().toLowerCase();
+    if (mac) macs.add(mac);
+  }
+  if (ips.size === 0 && macs.size === 0) return clients;
+  return clients.filter((c) => {
+    if (c.ip && ips.has(c.ip.trim())) return false;
+    if (c.mac && macs.has(c.mac.trim().toLowerCase())) return false;
+    return true;
+  });
+}
+
+/** Resolve HardwareGlyph kind for a special topology branch role. */
+export function specialNodeGlyphKind(
+  role: SpecialNodeTelemetry["role"],
+): "game-accelerator" | "homelab-eq13" | "router-ap" {
+  if (role === "game-accelerator") return "game-accelerator";
+  if (role === "nas") return "homelab-eq13";
+  return "router-ap";
 }
 
 export interface TopoEdge {

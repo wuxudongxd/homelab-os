@@ -4,8 +4,10 @@ import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities.t
 import { phoneTree } from "../../components/observe/topologyLayout.ts";
 import {
   buildBuckets,
+  dedupeSpecialNodeClients,
   formatClientLinkTag,
   measuredRates,
+  specialNodeGlyphKind,
   type BuildGraphInput,
   type LivingBucketModel,
   type TopoEdge,
@@ -105,6 +107,7 @@ function partitionByApNodes(
 
 function computeTreeLayout(
   hasHostHero: boolean,
+  specialNodesCount: number,
   wiredDirect: ClientDevice[],
   directBuckets: LivingBucketModel[],
   apBranches: ApBranchModel[],
@@ -119,6 +122,15 @@ function computeTreeLayout(
     hostHeroCenter = cursor;
     anchorPositions.push(hostHeroCenter);
     cursor += metrics.pitch + metrics.wiredGap;
+  }
+
+  const specialNodeCenters: number[] = [];
+  if (!collapsed.gateway && specialNodesCount > 0) {
+    for (let i = 0; i < specialNodesCount; i++) {
+      specialNodeCenters.push(cursor);
+      anchorPositions.push(cursor);
+      cursor += metrics.pitch + metrics.wiredGap;
+    }
   }
 
   const hasWired = wiredDirect.length > 0 && !collapsed.gateway;
@@ -180,6 +192,7 @@ function computeTreeLayout(
   return {
     hasHostHero: hasHostHero && !collapsed.gateway,
     hostHeroCenter,
+    specialNodeCenters,
     hasWired,
     wiredVisible,
     wiredCenter,
@@ -264,17 +277,22 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
   const caps = resolveCapabilities(snap);
   const gwRouter = snap.gatewayRouter;
   const dualNode = isDualNodeMode(caps) && Boolean(gwRouter);
+  const specialNodes = snap.specialNodes ?? [];
   const hostIp = snap.router.hostIp?.trim() || "";
-  const wiredDirect = dualNode && hostIp
+  const wiredMinusHost = dualNode && hostIp
     ? rawWiredDirect.filter((c) => c.ip !== hostIp)
     : rawWiredDirect;
+  const wiredDirect = dedupeSpecialNodeClients(wiredMinusHost, specialNodes);
   const outNodes: TopoNode[] = [];
   const outEdges: TopoEdge[] = [];
   const totalDown = gwRouter?.wanDownMbps ?? snap.router.wan1DownMbps;
   const totalUp = gwRouter?.wanUpMbps ?? snap.router.wan1UpMbps;
   const { rxMbps: wiredDown, txMbps: wiredUp } = measuredRates(wiredDirect);
 
-  const allWireless = [...livingGroups.flatMap((g) => g.clients), ...bedroomClients];
+  const allWireless = dedupeSpecialNodeClients(
+    [...livingGroups.flatMap((g) => g.clients), ...bedroomClients],
+    specialNodes,
+  );
   const { apBranches, directBuckets } = partitionByApNodes(snap, allWireless, groupBy, dualNode);
   const hasAp = apBranches.length > 0;
 
@@ -282,6 +300,7 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
   const ssidGapH = narrow ? 0 : 30;
   const layout = computeTreeLayout(
     dualNode,
+    specialNodes.length,
     wiredDirect,
     directBuckets,
     apBranches,
@@ -413,6 +432,25 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
       outNodes.push(hostNode);
       pushEdge("e-gw-homelab-host", gw, hostNode, gwOut, isVertical ? 34 : 46, uplink?.rxMbps, uplink?.txMbps);
     }
+
+    specialNodes.forEach((sn, idx) => {
+      const center = layout.specialNodeCenters[idx];
+      if (center === undefined) return;
+      const sp = pt(directSsidDepth, center);
+      const specialNode: TopoNode = {
+        id: `special-${sn.id}`,
+        x: sp.x,
+        y: sp.y,
+        title: sn.name,
+        subtitle: sn.label || sn.ip,
+        kind: specialNodeGlyphKind(sn.role),
+        specialRole: sn.role,
+        online: sn.online,
+        latencyMs: sn.latencyMs,
+      };
+      outNodes.push(specialNode);
+      pushEdge(`e-gw-special-${sn.id}`, gw, specialNode, gwOut, isVertical ? 34 : 42);
+    });
 
     if (layout.hasWired) {
       const wp = pt(directSsidDepth, layout.wiredCenter);

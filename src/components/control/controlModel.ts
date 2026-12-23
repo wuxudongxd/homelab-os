@@ -1,4 +1,5 @@
 import { tr } from "../../i18n/index.ts";
+import type { AttentionCategory, AttentionItem } from "../../types/network.ts";
 // Shared model for the phase 1 control plane. Pure helpers stay free of React
 // so they can be exercised directly by the node test runner.
 
@@ -127,6 +128,86 @@ export function statusChips(status: ControlStatus | null): StatusChip[] {
   }
   if (status.newDevices.length) chips.push({ key: "new", text: tr("新设备 {0}", status.newDevices.length), tone: "warn" });
   return chips;
+}
+
+const ATTENTION_CATEGORY_ORDER: readonly AttentionCategory[] = [
+  "power",
+  "thermal",
+  "cert",
+  "container",
+  "storage",
+  "battery",
+  "cron",
+];
+
+export function alertCategoryLabel(category: AttentionCategory): string {
+  switch (category) {
+    case "power":
+      return tr("高功率");
+    case "thermal":
+      return tr("温度告警");
+    case "cert":
+      return tr("证书临期");
+    case "container":
+      return tr("容器异常");
+    case "storage":
+      return tr("磁盘水位");
+    case "battery":
+      return tr("低电量");
+    case "cron":
+      return tr("定时任务");
+  }
+}
+
+export function sortAttentionItems(items: ReadonlyArray<AttentionItem> | null | undefined): AttentionItem[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  return [...items].sort((a, b) => {
+    if (a.severity !== b.severity) return a.severity === "bad" ? -1 : 1;
+    const ia = ATTENTION_CATEGORY_ORDER.indexOf(a.category);
+    const ib = ATTENTION_CATEGORY_ORDER.indexOf(b.category);
+    const ra = ia === -1 ? ATTENTION_CATEGORY_ORDER.length : ia;
+    const rb = ib === -1 ? ATTENTION_CATEGORY_ORDER.length : ib;
+    return ra - rb;
+  });
+}
+
+// One concise chip per active alert category; empty when everything is healthy.
+export function attentionChips(items: ReadonlyArray<AttentionItem> | null | undefined): StatusChip[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const grouped = new Map<AttentionCategory, { count: number; hasBad: boolean }>();
+  for (const item of items) {
+    const prev = grouped.get(item.category);
+    if (prev) {
+      prev.count += 1;
+      if (item.severity === "bad") prev.hasBad = true;
+    } else {
+      grouped.set(item.category, { count: 1, hasBad: item.severity === "bad" });
+    }
+  }
+  const entries = [...grouped.entries()].sort(([catA, infoA], [catB, infoB]) => {
+    if (infoA.hasBad !== infoB.hasBad) return infoA.hasBad ? -1 : 1;
+    const ia = ATTENTION_CATEGORY_ORDER.indexOf(catA);
+    const ib = ATTENTION_CATEGORY_ORDER.indexOf(catB);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+  return entries.map(([category, info]) => {
+    const label = alertCategoryLabel(category);
+    return {
+      key: `alert-${category}`,
+      text: info.count > 1 ? `${label} ${info.count}` : label,
+      tone: info.hasBad ? "bad" : "warn",
+    };
+  });
+}
+
+export function mergeStatusBarChips(
+  status: ControlStatus | null,
+  alerts: ReadonlyArray<AttentionItem> | null | undefined,
+  safeOpsRecovery = true,
+): StatusChip[] {
+  const base = statusChips(status);
+  const controlChips = safeOpsRecovery ? base : base.filter((c) => c.key !== "pending");
+  return [...controlChips, ...attentionChips(alerts)];
 }
 
 export type DeviceControlState = "paused" | "lifted" | "new";

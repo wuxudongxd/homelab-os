@@ -242,6 +242,9 @@ func (a *Agent) publishTelemetryLocked() {
 	if isFNOS {
 		sys.ConntrackCount = nil
 		gwRouter = buildGatewayRouterTelemetry(site)
+		if gwRouter != nil {
+			gwRouter.LedOn = a.sub.spatial.latestRouterLedOn()
+		}
 		applyFNOSGatewaySystem(&sys, gwRouter)
 	} else {
 		sys.ConntrackCount = conntrackCountPtr(ct)
@@ -293,13 +296,18 @@ func (a *Agent) publishTelemetryLocked() {
 	a.wireless.mu.Lock()
 	radios := append([]RadioTelemetry(nil), a.wireless.cachedRadios...)
 	a.wireless.mu.Unlock()
+	now := time.Now()
+	if a.sub.hwHistory != nil {
+		a.sub.hwHistory.Record(now, sys, disks, ioRates)
+	}
 	caps := buildAgentCapabilities(a)
 	snap := TelemetrySnapshot{
 		PlatformMode:   caps.PlatformMode,
 		Capabilities:   &caps,
 		GatewayRouter:  gwRouter,
+		SpecialNodes:   a.sub.phase2.special.snapshot(),
 		Mode:           "live",
-		Timestamp:      time.Now().UnixMilli(),
+		Timestamp:      now.UnixMilli(),
 		APNodes:        buildAPNodesTelemetry(site, clients, ports, radios),
 		System:         sys,
 		Ports:          ports,
@@ -546,6 +554,15 @@ func (a *Agent) refreshAsyncMetrics() {
 			sataPower = readSataPowerState()
 		}
 		disks = (hwBridge{a}).readDisks()
+		if len(site.SpecialNodes) > 0 {
+			a.cache.mu.RLock()
+			curClients := append([]ClientTelemetry(nil), a.cache.cachedClients...)
+			a.cache.mu.RUnlock()
+			a.sub.phase2.special.refresh(a.life.ctx, site.SpecialNodes, curClients, time.Now())
+		}
+		if len(site.SpatialDevices) > 0 && site.EffectiveHARecorderDBPath() != "" {
+			_ = readFloorplanSpatial(a.life.ctx, a)
+		}
 		hostOK = true
 	}()
 
@@ -614,6 +631,7 @@ func (a *Agent) refreshAsyncMetrics() {
 			a.cache.sataChecked = time.Now()
 		}
 		a.cache.mu.Unlock()
+		recordHardwareHistoryFromCache(a)
 	}
 	if mihomoOK {
 		a.mihomo.mu.Lock()

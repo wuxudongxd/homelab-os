@@ -46,6 +46,9 @@ function sanitizeLiveTelemetryPayload(obj: Record<string, unknown>): LiveTelemet
   if (obj.apNodes !== undefined) {
     out.apNodes = filterRecords(obj.apNodes, (n) => hasNonEmptyString(n, "id"));
   }
+  if (obj.specialNodes !== undefined) {
+    out.specialNodes = filterRecords(obj.specialNodes, (n) => hasNonEmptyString(n, "id") && hasNonEmptyString(n, "ip"));
+  }
   if (obj.services !== undefined) {
     out.services = filterRecords(obj.services, (s) => hasNonEmptyString(s, "id") && typeof s.name === "string");
   }

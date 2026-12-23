@@ -79,6 +79,41 @@ export function GatewayRouterCard({
         </div>
       )}
 
+      {(typeof router.ledOn === "boolean" || typeof router.guestWifiEnabled === "boolean") && (
+        <div className="flex flex-wrap items-center gap-2">
+          {typeof router.ledOn === "boolean" && (
+            <span className="inline-flex items-center gap-1.5 rounded-[var(--u5-r-xs)] border border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/65 px-2 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-2)]">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  router.ledOn ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-ink-3)]"
+                }`}
+              />
+              <span>{tr("指示灯")}</span>
+              <span className={router.ledOn ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"}>
+                {router.ledOn ? tr("开启") : tr("关闭")}
+              </span>
+            </span>
+          )}
+          {typeof router.guestWifiEnabled === "boolean" && (
+            <span className="inline-flex items-center gap-1.5 rounded-[var(--u5-r-xs)] border border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/65 px-2 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-2)]">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  router.guestWifiEnabled ? "bg-[var(--u5-blue)]" : "bg-[var(--u5-ink-3)]"
+                }`}
+              />
+              <span>{tr("访客 Wi-Fi")}</span>
+              <span className={router.guestWifiEnabled ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink-3)]"}>
+                {router.guestWifiEnabled
+                  ? router.guestWifiSsid
+                    ? `${tr("开启")} (${router.guestWifiSsid})`
+                    : tr("开启")
+                  : tr("关闭")}
+              </span>
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-2 divide-x divide-[var(--u5-border)] py-1 text-center sm:grid-cols-4">
         <div className="px-2">
           <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{wanProto}</div>

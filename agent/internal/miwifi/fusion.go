@@ -51,8 +51,23 @@ func BuildGatewayRouterTelemetry(snap Snapshot, site *config.SiteConfig, hostUpl
 	applyStatusTelemetry(out, snap)
 	applyWANTelemetry(out, snap.WAN)
 	applyClientCounts(out, snap)
+	applyGuestWifiTelemetry(out, snap.Radios)
 	out.Ports = buildRouterPorts(snap.Ports, snap.WAN, site, hostUplinkSpeedMbps)
 	return out
+}
+
+func applyGuestWifiTelemetry(out *model.GatewayRouterTelemetry, radios []RouterRadio) {
+	for _, r := range radios {
+		if !r.IsGuest {
+			continue
+		}
+		en := r.Enabled
+		out.GuestWifiEnabled = &en
+		if r.SSID != "" {
+			out.GuestWifiSsid = r.SSID
+		}
+		return
+	}
 }
 
 func applyStatusTelemetry(out *model.GatewayRouterTelemetry, snap Snapshot) {
@@ -225,6 +240,12 @@ func BuildClientTelemetries(snap Snapshot, site *config.SiteConfig, haLabels map
 			}
 		}
 		ssid := resolveClientSSID(cl.Band, ssid24, ssid5)
+		uptimeSec := maxInt64(cl.UptimeSec, 0)
+		if uptimeSec == 0 && snap.Status != nil && snap.Status.DevOnlineSec != nil {
+			if s := snap.Status.DevOnlineSec[cl.MAC]; s > 0 {
+				uptimeSec = s
+			}
+		}
 		ct := model.ClientTelemetry{
 			MAC:             cl.MAC,
 			IP:              cl.IP,
@@ -237,7 +258,7 @@ func BuildClientTelemetries(snap Snapshot, site *config.SiteConfig, haLabels map
 			UplinkNode:      uplinkNode,
 			RxMbps:          round4(float64(maxInt64(cl.DownBytesSec, 0)) * 8.0 / 1e6),
 			TxMbps:          round4(float64(maxInt64(cl.UpBytesSec, 0)) * 8.0 / 1e6),
-			UptimeSec:       maxInt64(cl.UptimeSec, 0),
+			UptimeSec:       uptimeSec,
 			InternetPaused:  !cl.WANAllowed,
 			FamilyProtected: cl.FamilyProtected,
 		}
@@ -272,7 +293,7 @@ func BuildRadioTelemetries(snap Snapshot) []model.RadioTelemetry {
 	scanAvail := false
 	out := make([]model.RadioTelemetry, 0, len(snap.Radios))
 	for _, r := range snap.Radios {
-		if !r.Enabled && r.Channel == 0 && r.SSID == "" {
+		if r.IsGuest || (!r.Enabled && r.Channel == 0 && r.SSID == "") {
 			continue
 		}
 		rt := model.RadioTelemetry{

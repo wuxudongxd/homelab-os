@@ -12,6 +12,7 @@ import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import { fetchZoneFirewall, type ZoneFirewallRule } from "../../engine/policy6Api";
 import { HardwareGlyph } from "../HardwareGlyph";
+import { GatewaySecurityCard } from "../gateway/GatewaySecurityCard";
 import { DevicePauseControls } from "../control/DevicePauseControls";
 import { useControlStatus } from "../control/controlHooks";
 import { deviceControl, deviceControlState, formatRemaining, modeLabel } from "../control/controlModel";
@@ -219,6 +220,7 @@ function DevicePauseOnlyTab({
         {mobilePolicyNav}
         {controlDetail}
         {exposureCard}
+        <GatewaySecurityCard />
         <section className="u5-m-card flex flex-col gap-2 overflow-hidden p-3">
           <div className="flex items-center justify-between px-1">
             <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{tr("终端列表")}</span>
@@ -266,6 +268,9 @@ function DevicePauseOnlyTab({
       <div className="u5-pane-scroll flex min-h-0 min-w-0 flex-col items-start gap-4 px-6 py-5">
         {controlDetail}
         {exposureCard && <div className="w-full max-w-[740px]">{exposureCard}</div>}
+        <div className="w-full max-w-[740px]">
+          <GatewaySecurityCard />
+        </div>
       </div>
     </div>
   );

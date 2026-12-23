@@ -11,6 +11,13 @@ import { deviceControlState, type ControlStatus } from "../../components/control
 import { wifiSignalTextClass } from "../../lib/signalTone";
 import { CapsuleSeg, InlineSparkline, MobileGlassHeader, OutlineSeg, SignalBars, fmtCompactRate, fmtGb } from "../../components/v5/UniFiPrimitives";
 import type { ClientsSubTab } from "../../components/v5/ClientsV5";
+import {
+  clientSortLabel,
+  formatCompactClientUptime,
+  nextClientSort,
+  sortClientsList,
+  type ClientSortKey,
+} from "./clientSort";
 
 interface ClientListViewProps {
   snap: NetworkSnapshot;
@@ -131,6 +138,13 @@ function ClientTableRow({
   const hasTx24 = typeof c.totalTxGb === "number" && Number.isFinite(c.totalTxGb);
   const has24 = (hasRx24 && c.totalRxGb! > 0.0005) || (hasTx24 && c.totalTxGb! > 0.0005);
   const linkSpeed = c.linkSpeedMbps;
+  const uptimeText = c.online ? formatCompactClientUptime(c.uptimeSec) : "";
+  const ipSubMeta = [
+    c.fixedIp ? tr("固定 IP") : "",
+    uptimeText ? tr("在线 {0}", uptimeText) : "",
+  ]
+    .filter(Boolean)
+    .join(" / ");
 
   return (
     <tr onClick={onSelect} className={`clickable ${isSelected ? "bg-[var(--u5-selected)]" : ""}`}>
@@ -166,7 +180,14 @@ function ClientTableRow({
       </td>
       <td>
         <div className="u5-mono font-medium text-[var(--u5-blue)]">{c.ip}</div>
-        {c.fixedIp && <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("固定 IP")}</div>}
+        {ipSubMeta && (
+          <div
+            className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]"
+            title={uptimeText ? tr("在线时长 {0}", uptimeText) : undefined}
+          >
+            {ipSubMeta}
+          </div>
+        )}
       </td>
       <td>
         <div className="text-[var(--u5-ink)]">{uplinkText || "—"}</div>
@@ -259,7 +280,9 @@ function ClientMobileRow({
   const uplinkText = resolveClientUplink(c, apNodes);
   const shortAp = shortenApName(uplinkText);
   const bandText = formatMobileBand(c);
-  const mobileSub = [bandText, shortAp].filter(Boolean).join(" / ") || c.mac || "";
+  const uptimeText = c.online ? formatCompactClientUptime(c.uptimeSec) : "";
+  const mobileSub =
+    [bandText, shortAp, uptimeText ? tr("在线 {0}", uptimeText) : ""].filter(Boolean).join(" / ") || c.mac || "";
   const rightMetric = (() => {
     if (!c.online) {
       const hasTotal = typeof c.totalRxGb === "number" || typeof c.totalTxGb === "number";
@@ -350,7 +373,7 @@ export function ClientListView({
 }: ClientListViewProps) {
   const [scope, setScope] = useState<ClientScope>("all");
   const [query, setQuery] = useState("");
-  const [sortBy, setSortBy] = useState<"traffic" | "rate" | "name">("traffic");
+  const [sortBy, setSortBy] = useState<ClientSortKey>("traffic");
 
   const counts = useMemo(() => {
     const all = snap.clients.length;
@@ -364,35 +387,19 @@ export function ClientListView({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return snap.clients
-      .filter((c) => {
-        if (scope === "online" && !c.online) return false;
-        if (scope === "5g" && c.band !== "5g") return false;
-        if (scope === "2.4g" && c.band !== "2.4g" && c.band !== "iot") return false;
-        if (scope === "wired" && c.band !== "wired") return false;
-        if (scope === "managed" && !managedClient(c)) return false;
-        if (q) {
-          const hay = `${c.alias || ""} ${c.name} ${c.hostname} ${c.ip} ${c.mac} ${c.model}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (a.online !== b.online) return a.online ? -1 : 1;
-        if (sortBy === "rate") {
-          const score = (x: ClientDevice) =>
-            typeof x.rxMbps === "number" || typeof x.txMbps === "number"
-              ? (typeof x.rxMbps === "number" ? x.rxMbps : 0) + (typeof x.txMbps === "number" ? x.txMbps : 0)
-              : -1;
-          return score(b) - score(a);
-        }
-        if (sortBy === "name") return (a.alias || a.name).localeCompare(b.alias || b.name, "zh-CN");
-        const traffic = (x: ClientDevice) =>
-          typeof x.totalRxGb === "number" || typeof x.totalTxGb === "number"
-            ? (typeof x.totalRxGb === "number" ? x.totalRxGb : 0) + (typeof x.totalTxGb === "number" ? x.totalTxGb : 0)
-            : -1;
-        return traffic(b) - traffic(a);
-      });
+    const matched = snap.clients.filter((c) => {
+      if (scope === "online" && !c.online) return false;
+      if (scope === "5g" && c.band !== "5g") return false;
+      if (scope === "2.4g" && c.band !== "2.4g" && c.band !== "iot") return false;
+      if (scope === "wired" && c.band !== "wired") return false;
+      if (scope === "managed" && !managedClient(c)) return false;
+      if (q) {
+        const hay = `${c.alias || ""} ${c.name} ${c.hostname} ${c.ip} ${c.mac} ${c.model}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return sortClientsList(matched, sortBy);
   }, [snap.clients, scope, query, sortBy, managedClient]);
 
   const isClientPaused = (c: ClientDevice) =>
@@ -503,10 +510,10 @@ export function ClientListView({
           </span>
           <button
             type="button"
-            onClick={() => setSortBy((s) => (s === "traffic" ? "rate" : s === "rate" ? "name" : "traffic"))}
+            onClick={() => setSortBy(nextClientSort)}
             className="font-medium text-[var(--u5-blue)] hover:underline"
           >
-            {sortBy === "traffic" ? tr("按累计流量 ▾") : sortBy === "rate" ? tr("按实时速率 ▾") : tr("按名称排序 ▾")}
+            {clientSortLabel(sortBy)}
           </button>
         </div>
       </div>
@@ -559,7 +566,16 @@ export function ClientListView({
           <div className="flex flex-col gap-4">
             {onlineRows.length > 0 && (
               <section className="flex flex-col gap-2">
-                <h2 className="px-1 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink-3)]">{tr("在线")}</h2>
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink-3)]">{tr("在线")}</h2>
+                  <button
+                    type="button"
+                    onClick={() => setSortBy(nextClientSort)}
+                    className="u5-mono text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-blue)]"
+                  >
+                    {clientSortLabel(sortBy)}
+                  </button>
+                </div>
                 <div className="u5-m-card divide-y divide-[var(--u5-hairline)]">
                   {onlineRows.map((c) => (
                     <ClientMobileRow

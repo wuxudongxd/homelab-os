@@ -1,6 +1,6 @@
 import { tr } from "../../../i18n/index.ts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { ApRadioNode, EthernetPort } from "../../../types/network";
+import type { ApRadioNode, EthernetPort, FloorplanSpatialPayload, SpatialDeviceStatus } from "../../../types/network";
 import type { FloorplanPresenceSensor, FloorplanSurveyRecord } from "../../../engine/liveAdapter";
 import {
   computeDownlinkOffsetDb,
@@ -15,25 +15,31 @@ import {
   computeStageMetrics,
   formatApLabel,
   formatCompactApLabel,
+  groupSpatialDevices,
   mmX,
   mmY,
+  resolveSpatialDevicePos,
   rssiGrade,
   rssiToRgba,
   toStageMm,
+  type FloorplanLayerMode,
   type FloorplanLayoutConfig,
   type FloorplanStageMetrics,
   type FloorplanViewMode,
   type HeatBand,
+  type NamedPinCoord,
 } from "./floorplanCalc";
 
 function FloorplanRoomsLayer({
   layout,
   metrics,
   presenceByRoom,
+  litRoomIds,
 }: {
   layout: FloorplanLayoutConfig;
   metrics: FloorplanStageMetrics;
   presenceByRoom: Record<string, FloorplanPresenceSensor>;
+  litRoomIds?: Set<string>;
 }) {
   const outlinePts = layout.outline.map(([x, y]) => `${mmX(x, metrics)},${mmY(y, metrics)}`).join(" ");
   return (
@@ -49,23 +55,26 @@ function FloorplanRoomsLayer({
       {layout.rooms.map((r) => {
         const pts = r.poly.map(([x, y]) => `${mmX(x, metrics)},${mmY(y, metrics)}`).join(" ");
         const occ = presenceByRoom[r.id]?.occupied;
-        const fill = occ
-          ? "rgba(16, 185, 129, 0.20)"
-          : r.tint === "wet"
-            ? "rgba(56, 189, 248, 0.09)"
-            : r.tint === "balcony"
-              ? "rgba(148, 163, 184, 0.09)"
-              : r.tint === "hall"
-                ? "rgba(148, 163, 184, 0.06)"
-                : "var(--u5-surface)";
+        const lit = Boolean(litRoomIds?.has(r.id));
+        const fill = lit
+          ? "rgba(251, 191, 36, 0.16)"
+          : occ
+            ? "rgba(16, 185, 129, 0.20)"
+            : r.tint === "wet"
+              ? "rgba(56, 189, 248, 0.09)"
+              : r.tint === "balcony"
+                ? "rgba(148, 163, 184, 0.09)"
+                : r.tint === "hall"
+                  ? "rgba(148, 163, 184, 0.06)"
+                  : "var(--u5-surface)";
         return (
           <polygon
             key={r.id}
             points={pts}
             fill={fill}
-            stroke={occ ? "var(--u5-ok)" : "none"}
-            strokeWidth={occ ? 1.4 : 0}
-            strokeDasharray={occ ? "4 2" : undefined}
+            stroke={lit ? "rgba(245, 158, 11, 0.45)" : occ ? "var(--u5-ok)" : "none"}
+            strokeWidth={lit ? 1.2 : occ ? 1.4 : 0}
+            strokeDasharray={occ && !lit ? "4 2" : undefined}
           />
         );
       })}
@@ -219,13 +228,185 @@ function FloorplanWallsLayer({
   );
 }
 
+function pinAlignClasses(pctX: number, pctY: number, compact: boolean) {
+  const alignCls =
+    pctX > 70 ? "right-1 translate-x-0" : pctX < 30 ? "left-1 translate-x-0" : "left-1/2 -translate-x-1/2";
+  const posCls = (compact ? pctY > 76 : pctY > 82) ? "bottom-[calc(50%+16px)]" : "top-[calc(50%+16px)]";
+  return { alignCls, posCls };
+}
+
+function FloorplanStaticHardwarePin({
+  pin,
+  kind,
+  fallbackLabel,
+  ports,
+  metrics,
+  compact,
+}: {
+  pin: NamedPinCoord;
+  kind: "homelab-eq13" | "modem-ont";
+  fallbackLabel: string;
+  ports?: EthernetPort[];
+  metrics: FloorplanStageMetrics;
+  compact: boolean;
+}) {
+  const pctX = (mmX(pin.x, metrics) / metrics.vbW) * 100;
+  const pctY = (mmY(pin.y, metrics) / metrics.vbH) * 100;
+  const { alignCls, posCls } = pinAlignClasses(pctX, pctY, compact);
+  const label = pin.label || fallbackLabel;
+  return (
+    <div
+      title={label}
+      style={{ left: `${pctX}%`, top: `${pctY}%` }}
+      className="pointer-events-none absolute flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+    >
+      <div className="drop-shadow-[0_2px_5px_rgba(15,23,42,0.28)]">
+        <HardwareGlyph kind={kind} size="xs" ports={kind === "homelab-eq13" ? ports : undefined} />
+      </div>
+      <span
+        className={`absolute ${alignCls} ${posCls} inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[var(--u5-hairline)] bg-[var(--u5-surface)]/92 px-1.5 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-2)] shadow-xs`}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
+function formatSpatialPowerBadge(dev: SpatialDeviceStatus): string {
+  const parts: string[] = [];
+  if (typeof dev.powerW === "number" && Number.isFinite(dev.powerW)) parts.push(`${Math.round(dev.powerW)}W`);
+  if (typeof dev.tempC === "number" && Number.isFinite(dev.tempC)) parts.push(`${Math.round(dev.tempC)}°C`);
+  if (typeof dev.energyKwh === "number" && Number.isFinite(dev.energyKwh)) parts.push(`${dev.energyKwh.toFixed(1)}kWh`);
+  return parts.join(" / ");
+}
+
+/** Read-only spatial overlay drawn on top of the floorplan in "空间实景" layer mode. */
+function FloorplanSpatialOverlay({
+  devices,
+  layout,
+  metrics,
+  compact,
+}: {
+  devices: SpatialDeviceStatus[];
+  layout: FloorplanLayoutConfig;
+  metrics: FloorplanStageMetrics;
+  compact: boolean;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-0" aria-label={tr("空间实景")}>
+      {devices.map((dev) => {
+        if (dev.kind === "router-led") return null;
+        if ((dev.kind === "appliance" || dev.kind === "speaker") && !dev.active) return null;
+        const pos = resolveSpatialDevicePos(dev, layout);
+        if (!pos) return null;
+        const left = `${(mmX(pos.x, metrics) / metrics.vbW) * 100}%`;
+        const top = `${(mmY(pos.y, metrics) / metrics.vbH) * 100}%`;
+
+        if (dev.kind === "door") {
+          return (
+            <div
+              key={dev.id}
+              data-spatial-kind="door"
+              style={{ left, top }}
+              className="absolute -translate-x-1/2 -translate-y-1/2"
+            >
+              {dev.active ? (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[var(--u5-warn)] px-2 py-0.5 text-[length:var(--u5-fs-xs)] font-semibold text-white shadow-xs">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+                  <span>{tr("门未关")}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[var(--u5-hairline)] bg-[var(--u5-surface)]/92 px-1.5 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-2)] shadow-xs">
+                  <span className="h-2 w-2 rounded-full bg-[var(--u5-ok)]" />
+                  {dev.illumination && <span>{dev.illumination}</span>}
+                </span>
+              )}
+            </div>
+          );
+        }
+
+        if (dev.kind === "light") {
+          if (!dev.active) return null;
+          return (
+            <div
+              key={dev.id}
+              data-spatial-kind="light"
+              style={{ left, top }}
+              className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
+            >
+              <span
+                className="flex h-7 w-7 items-center justify-center rounded-full"
+                style={{ background: "radial-gradient(circle, rgba(251,191,36,0.46) 0%, rgba(251,191,36,0) 72%)" }}
+              >
+                <span className="h-2.5 w-2.5 rounded-full border border-white/80 bg-[#f59e0b] shadow-xs" />
+              </span>
+              {!compact && (
+                <span className="mt-0.5 whitespace-nowrap rounded-full bg-[var(--u5-surface)]/88 px-1.5 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink)]">
+                  {dev.name}
+                </span>
+              )}
+            </div>
+          );
+        }
+
+        if (dev.kind === "climate" || dev.kind === "power-plug") {
+          const warn = Boolean(dev.warnPower || dev.warnTemp);
+          const metricsStr = formatSpatialPowerBadge(dev);
+          const highlighted = warn || dev.active;
+          return (
+            <div
+              key={dev.id}
+              data-spatial-kind={dev.kind}
+              style={{ left, top }}
+              className="absolute -translate-x-1/2 -translate-y-1/2"
+            >
+              <span
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 u5-mono text-[length:var(--u5-fs-xs)] font-semibold shadow-xs ${
+                  warn
+                    ? "border-[var(--u5-warn)] bg-[var(--u5-warn)] text-white"
+                    : highlighted
+                      ? "border-[var(--u5-blue)]/50 bg-[var(--u5-surface)]/95 text-[var(--u5-blue)]"
+                      : "border-[var(--u5-hairline)] bg-[var(--u5-surface)]/88 text-[var(--u5-ink-3)]"
+                }`}
+              >
+                <span>{dev.name}</span>
+                <span>{highlighted ? metricsStr || tr("运行中") : metricsStr || tr("待机")}</span>
+              </span>
+            </div>
+          );
+        }
+
+        return (
+          <div
+            key={dev.id}
+            data-spatial-kind={dev.kind}
+            style={{ left, top }}
+            className="absolute -translate-x-1/2 -translate-y-1/2"
+          >
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[var(--u5-blue)]/40 bg-[var(--u5-surface)]/95 px-2 py-0.5 text-[length:var(--u5-fs-xs)] font-semibold text-[var(--u5-blue)] shadow-xs">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--u5-ok)]" />
+              <span>{dev.name}</span>
+              {(dev.leftTime || dev.state) && (
+                <span className="u5-mono text-[var(--u5-ink-2)]">{dev.leftTime || dev.state}</span>
+              )}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function FloorplanSvgCanvas({
   layout,
   metrics,
   ports,
   apNodes,
   primaryApId,
+  primaryApIsBe3600 = false,
   pins,
+  layerMode = "rf",
+  spatial = null,
   heatBand,
   viewMode,
   field5g,
@@ -245,7 +426,10 @@ export function FloorplanSvgCanvas({
   ports: EthernetPort[];
   apNodes: ApRadioNode[];
   primaryApId?: string;
+  primaryApIsBe3600?: boolean;
   pins: ApCoordsMap;
+  layerMode?: FloorplanLayerMode;
+  spatial?: FloorplanSpatialPayload | null;
   heatBand: HeatBand;
   viewMode: FloorplanViewMode;
   field5g: CalibratedBandField;
@@ -268,6 +452,12 @@ export function FloorplanSvgCanvas({
   const [draggingApId, setDraggingApId] = useState<string | null>(null);
   const [probe, setProbe] = useState<{ x: number; y: number } | null>(null);
 
+  const isSpatial = layerMode === "spatial" && viewMode === "browse";
+  const spatialDevices = useMemo(() => spatial?.devices ?? [], [spatial]);
+  const litRoomIds = useMemo(
+    () => (isSpatial ? groupSpatialDevices(spatialDevices).litRoomIds : undefined),
+    [isSpatial, spatialDevices],
+  );
   const activeField = heatBand === "off" ? null : heatBand === "5g" ? field5g : field24g;
 
   useEffect(() => {
@@ -364,14 +554,14 @@ export function FloorplanSvgCanvas({
 
   return (
     <section className="ui-panel relative flex flex-col overflow-hidden lg:col-span-7 lg:self-start">
-      {(probeInfo || savedNotice) && (
+      {((!isSpatial && probeInfo) || savedNotice) && (
         <div className="pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-1.5">
           {savedNotice && (
             <span className="rounded-full bg-[var(--u5-ok-soft)] px-2.5 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ok)] backdrop-blur-xs">
               {savedNotice}
             </span>
           )}
-          {probeInfo && (
+          {!isSpatial && probeInfo && (
             <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-[var(--u5-hairline)] bg-[var(--u5-surface)]/92 px-2.5 py-0.5 u5-mono text-[length:var(--u5-fs-xs)] shadow-xs backdrop-blur-xs">
               <span className={rssiGrade(probeInfo.s5.rssiDbm).cls}>5G {probeInfo.s5.rssiDbm}</span>
               <span className="text-[var(--u5-ink-3)]">/</span>
@@ -394,9 +584,17 @@ export function FloorplanSvgCanvas({
           style={{ aspectRatio: `${metrics.vbW} / ${metrics.vbH}` }}
           className={`relative w-full max-w-[530px] select-none touch-pan-y ${viewMode === "survey" ? "cursor-crosshair" : ""}`}
         >
-          <FloorplanRoomsLayer layout={layout} metrics={metrics} presenceByRoom={presenceByRoom} />
-          <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
+          <FloorplanRoomsLayer layout={layout} metrics={metrics} presenceByRoom={presenceByRoom} litRoomIds={litRoomIds} />
+          <canvas
+            ref={canvasRef}
+            className={`pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-300 ${
+              isSpatial ? "opacity-0" : "opacity-100"
+            }`}
+          />
           <FloorplanWallsLayer layout={layout} metrics={metrics} presenceByRoom={presenceByRoom} compact={compact} />
+          {isSpatial && (
+            <FloorplanSpatialOverlay devices={spatialDevices} layout={layout} metrics={metrics} compact={compact} />
+          )}
 
           {viewMode === "survey" &&
             activeSurveys.map((sv) => {
@@ -462,12 +660,39 @@ export function FloorplanSvgCanvas({
             );
           })()}
 
+          {layout.hostPin && (
+            <FloorplanStaticHardwarePin
+              pin={layout.hostPin}
+              kind="homelab-eq13"
+              fallbackLabel="EQ13"
+              ports={ports}
+              metrics={metrics}
+              compact={compact}
+            />
+          )}
+
+          {layout.modemPin && (
+            <FloorplanStaticHardwarePin
+              pin={layout.modemPin}
+              kind="modem-ont"
+              fallbackLabel={tr("光猫")}
+              metrics={metrics}
+              compact={compact}
+            />
+          )}
+
           {apNodes.map((ap, idx) => {
             const coord = pins[ap.id];
             if (!coord) return null;
             const fullLabel = formatApLabel(ap);
             const label = compact ? formatCompactApLabel(ap) : fullLabel;
             const isPrimary = primaryApId ? ap.id === primaryApId : idx === 0;
+            const apGlyphKind =
+              isPrimary && (primaryApIsBe3600 || /be3600|miwifi/i.test(`${ap.model} ${ap.name}`))
+                ? "router-be3600"
+                : isPrimary
+                  ? "ap"
+                  : "mesh";
             const pctX = (mmX(coord.x, metrics) / metrics.vbW) * 100;
             const pctY = (mmY(coord.y, metrics) / metrics.vbH) * 100;
             const badgeAlignCls =
@@ -497,7 +722,7 @@ export function FloorplanSvgCanvas({
                 className="group absolute flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
               >
                 <span className="flex items-center justify-center transition-transform group-hover:scale-110">
-                  <HardwareGlyph kind={isPrimary ? "ap" : "mesh"} size="sm" />
+                  <HardwareGlyph kind={apGlyphKind} size="sm" />
                 </span>
                 <span
                   className={`pointer-events-none absolute ${badgeAlignCls} ${badgePosCls} inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[var(--u5-hairline)] bg-[var(--u5-surface)]/95 text-[length:var(--u5-fs-xs)] font-semibold text-[var(--u5-ink)] shadow-xs ${

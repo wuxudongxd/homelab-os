@@ -113,6 +113,9 @@ type agentSubsystems struct {
 	gatewayOps   gatewayOpsState
 	policy6      *policy6State
 	presence     haPresenceCache
+	spatial      haSpatialCache
+	hwHistory    *HardwareHistoryStore
+	phase2       phase2State
 	auth         *AuthManager
 }
 
@@ -275,6 +278,7 @@ func NewAgent(cfg Config) *Agent {
 			ipVendors:    NewIPVendorResolver(cfg.DataDir),
 			radioHistory: NewRadioHistoryStore(cfg.DataDir),
 			portHistory:  NewPortHistoryStore(cfg.DataDir),
+			hwHistory:    NewHardwareHistoryStore(),
 			autopilot:    NewProxyAutopilot(cfg.DataDir, site.Autopilot),
 			fan:          NewFanController(cfg.DataDir),
 			auth:         newAuthManager(cfg.DataDir),

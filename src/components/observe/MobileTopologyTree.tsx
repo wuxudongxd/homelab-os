@@ -8,7 +8,7 @@ import {
   IconTv as Tv,
   IconWifi as Wifi,
 } from "../v5/KubaiIcons";
-import type { ApRadioNode, ClientDevice, NetworkSnapshot } from "../../types/network";
+import type { ApRadioNode, ClientDevice, NetworkSnapshot, SpecialNodeTelemetry } from "../../types/network";
 import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities";
 import { formatClientRate } from "../../engine/formatters";
 import { wifiSignalTextClass } from "../../lib/signalTone";
@@ -18,11 +18,13 @@ import { TopologyCanvasView } from "../../features/topology/TopologyCanvasView";
 import { formatCompactApLabel } from "../../features/topology/floorplan/floorplanCalc";
 import {
   buildBuckets,
+  dedupeSpecialNodeClients,
   filterTopologyClients,
   formatClientLinkTag,
   groupTopologyClients,
   measuredRates,
   rateLabel,
+  specialNodeGlyphKind,
   type LivingBucketModel,
   type TopologyGroupBy,
 } from "../../features/topology/topologyTypes";
@@ -389,6 +391,54 @@ function MobileDualNodeHostCard({
   );
 }
 
+function MobileSpecialNodeCard({ node }: { node: SpecialNodeTelemetry }) {
+  const glyphKind = specialNodeGlyphKind(node.role);
+  const rttText =
+    node.online && typeof node.latencyMs === "number" && Number.isFinite(node.latencyMs)
+      ? `${Math.round(node.latencyMs)} ms`
+      : node.online
+        ? tr("在线")
+        : tr("离线");
+
+  return (
+    <div className="relative">
+      <span
+        aria-hidden="true"
+        className={`absolute -left-[13px] top-[27px] h-[6px] w-[6px] rounded-full ${
+          node.online ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-border-strong)]"
+        }`}
+      />
+      <span
+        aria-hidden="true"
+        className="absolute -left-[9px] top-[29.5px] h-[1.5px] w-[9px] bg-[var(--u5-border-strong)]"
+      />
+      <div className="u5-m-card flex min-h-[60px] items-center gap-3 px-3.5 py-2.5">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center">
+          <HardwareGlyph kind={glyphKind} size="sm" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+              {node.name}
+            </span>
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                node.online ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-offline)]"
+              }`}
+            />
+          </div>
+          <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+            {[node.label, node.ip].filter(Boolean).join(" / ")}
+          </div>
+        </div>
+        <div className="u5-mono shrink-0 text-right text-[length:var(--u5-fs-xs)] font-medium">
+          <span className={node.online ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"}>{rttText}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function MobileTopologyTree({
   snap,
   groupBy = "type",
@@ -420,8 +470,10 @@ export function MobileTopologyTree({
     [snap.clients, showOnline, showOffline, onlyActiveRate, uplinkFilter, bandFilter, query],
   );
 
+  const specialNodes = useMemo(() => snap.specialNodes ?? [], [snap.specialNodes]);
   const { wiredDirect, apBranches, directBuckets } = useMemo(() => {
-    const { livingGroups, wiredDirect: rawWired, bedroomClients } = groupTopologyClients(onlineClients, groupBy);
+    const dedupedClients = dedupeSpecialNodeClients(onlineClients, specialNodes);
+    const { livingGroups, wiredDirect: rawWired, bedroomClients } = groupTopologyClients(dedupedClients, groupBy);
     const wired = dualNode && hostIp ? rawWired.filter((c) => c.ip !== hostIp) : rawWired;
     const allWireless = [...livingGroups.flatMap((g) => g.clients), ...bedroomClients];
     const rawApNodes = snap.apNodes ?? [];
@@ -467,7 +519,7 @@ export function MobileTopologyTree({
       apBranches: branches,
       directBuckets: buildBuckets(unassigned, groupBy),
     };
-  }, [onlineClients, groupBy, snap.apNodes, dualNode, gwRouter, hostIp]);
+  }, [onlineClients, specialNodes, groupBy, snap.apNodes, dualNode, gwRouter, hostIp]);
 
   const forceExpand =
     Boolean(query.trim()) ||
@@ -616,6 +668,11 @@ export function MobileTopologyTree({
               onOpenHardware={onOpenHardware}
             />
           )}
+
+          {/* Read-Only Special Topology Role Nodes (e.g. Game Accelerator) */}
+          {specialNodes.map((sn) => (
+            <MobileSpecialNodeCard key={sn.id} node={sn} />
+          ))}
 
           {/* Wired Direct Branch */}
           {wiredDirect.length > 0 && (

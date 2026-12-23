@@ -1,23 +1,89 @@
 import { tr } from "../../i18n/index.ts";
 import { DeviceIcon } from "../DeviceIcon";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconChevronDown as ChevronDown,
 } from "../v5/KubaiIcons";
+import type { AttentionItem } from "../../types/network";
+import { fetchAttentionAlerts } from "../../engine/api/phase2Api";
 import { pollVisible } from "../../engine/visiblePolling";
 import { useCapabilities } from "../../store/telemetryStore";
 import { Button } from "../ui/Primitives";
 import { useConfirmedAction, useControlStatus } from "./controlHooks";
-import { armGuard, controlStore, formatRemaining, modeLabel, releaseDevice, statusChips, trustDevice, type ControlStatus } from "./controlModel";
+import {
+  alertCategoryLabel,
+  armGuard,
+  controlStore,
+  formatRemaining,
+  mergeStatusBarChips,
+  modeLabel,
+  releaseDevice,
+  sortAttentionItems,
+  trustDevice,
+  type ControlStatus,
+} from "./controlModel";
+
+function AttentionAlertRows({
+  items,
+  onNavigate,
+}: {
+  items: AttentionItem[];
+  onNavigate?: (item: AttentionItem) => void;
+}) {
+  return (
+    <>
+      {items.map((item) => {
+        const canJump = Boolean(item.targetTab && onNavigate);
+        const dotClass = item.severity === "bad" ? "bg-[var(--u5-bad)]" : "bg-[var(--u5-warn)]";
+        const badgeClass =
+          item.severity === "bad"
+            ? "bg-[var(--u5-bad-soft)] text-[var(--u5-bad)]"
+            : "bg-[var(--u5-warn-soft)] text-[var(--u5-warn)]";
+        const body = (
+          <>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate">{item.title}</span>
+              <span className={`u5-badge shrink-0 ${badgeClass}`}>{alertCategoryLabel(item.category)}</span>
+            </span>
+            {item.detail && <span className="control-row-state">{item.detail}</span>}
+          </>
+        );
+        return (
+          <div key={`alert-${item.id}`} className="control-row">
+            <span className={`mx-2 h-2 w-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
+            {canJump ? (
+              <button type="button" className="control-row-name" onClick={() => onNavigate?.(item)}>
+                {body}
+              </button>
+            ) : (
+              <div className="control-row-name">{body}</div>
+            )}
+            {canJump && (
+              <Button className="control-action" variant="secondary" onClick={() => onNavigate?.(item)}>
+                {tr("查看")}
+              </Button>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 /**
- * Always-on strip under the top bar. It renders nothing unless a device is
- * paused, LAN only or exempted, a network change awaits confirmation, or an
- * unknown device joined. Lists and the dashboard stay read only.
+ * Quiet always-on strip under the top bar. It renders nothing when everything
+ * is healthy and no device control, confirmation, or active alert exists.
  */
-export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string) => boolean }) {
+export function ControlStatusBar({
+  onOpenDevice,
+  onNavigateTab,
+}: {
+  onOpenDevice: (mac: string) => boolean;
+  onNavigateTab?: (tab: NonNullable<AttentionItem["targetTab"]>, subTab?: string) => void;
+}) {
   const status = useControlStatus();
   const caps = useCapabilities();
+  const [alerts, setAlerts] = useState<AttentionItem[]>([]);
   const [open, setOpen] = useState(false);
   const [releasing, setReleasing] = useState<string | null>(null);
   const releaseGuard = useRef(armGuard());
@@ -31,6 +97,23 @@ export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string)
     }, () => request?.abort(), 15_000, true);
   }, []);
 
+  useEffect(() => {
+    let request: AbortController | null = null;
+    return pollVisible(
+      async () => {
+        request = new AbortController();
+        const res = await fetchAttentionAlerts(request.signal);
+        if (request.signal.aborted) return;
+        if (res && Array.isArray(res.items)) {
+          setAlerts(res.items);
+        }
+      },
+      () => request?.abort(),
+      30_000,
+      true,
+    );
+  }, []);
+
   const openDevice = (mac: string) => {
     if (!onOpenDevice(mac)) {
       action.setError(tr("设备暂不在列表中"));
@@ -42,9 +125,21 @@ export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string)
     setOpen(false);
   };
 
-  const rawChips = statusChips(status);
-  const chips = caps.safeOpsRecovery ? rawChips : rawChips.filter((c) => c.key !== "pending");
-  if (!status || chips.length === 0) return null;
+  const openAlertTarget = (item: AttentionItem) => {
+    if (!item.targetTab || !onNavigateTab) return;
+    action.cancel();
+    action.setError(null);
+    setReleasing(null);
+    setOpen(false);
+    onNavigateTab(item.targetTab, item.targetSubTab);
+  };
+
+  const sortedAlerts = useMemo(() => sortAttentionItems(alerts), [alerts]);
+  const chips = useMemo(
+    () => mergeStatusBarChips(status, sortedAlerts, caps.safeOpsRecovery),
+    [status, sortedAlerts, caps.safeOpsRecovery],
+  );
+  if (chips.length === 0) return null;
 
   const run = async (work: () => Promise<{ status: ControlStatus }>) => {
     action.setError(null);
@@ -57,10 +152,13 @@ export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string)
     setReleasing(null);
     void run(() => releaseDevice(mac));
   };
-  const limited = status.devices.filter(d => d.mode !== "guard").length;
+  const devices = status?.devices ?? [];
+  const newDevices = status?.newDevices ?? [];
+  const limited = devices.filter(d => d.mode !== "guard").length;
+  const alertsOnly = sortedAlerts.length > 0 && devices.length === 0 && newDevices.length === 0 && !status?.error && !status?.pending;
 
   return (
-    <section className="control-bar" aria-label={tr("活跃控制")}>
+    <section className="control-bar" aria-label={alertsOnly ? tr("待关注提醒") : tr("活跃控制")}>
       <button type="button" className="control-bar-summary" aria-expanded={open} aria-controls="control-bar-detail" onClick={() => setOpen(!open)}>
         <span className="control-chips">
           {chips.map(c => <span key={c.key} className="control-chip" data-tone={c.tone}>{c.text}</span>)}
@@ -70,7 +168,7 @@ export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string)
       {open && (
         <div id="control-bar-detail" className="control-bar-detail">
           {action.error && <p role="alert" className="control-error">{action.error}</p>}
-          {status.devices.map(d => (
+          {devices.map(d => (
             <div key={d.mac} className="control-row">
               <DeviceIcon mac={d.mac} name={d.name} size={28} />
               <button type="button" className="control-row-name" onClick={() => openDevice(d.mac)}>
@@ -84,7 +182,7 @@ export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string)
               </Button>
             </div>
           ))}
-          {status.newDevices.map(d => (
+          {newDevices.map(d => (
             <div key={"new-" + d.mac} className="control-row">
               <DeviceIcon mac={d.mac} name={d.name} size={28} />
               <button type="button" className="control-row-name" onClick={() => openDevice(d.mac)}>
@@ -97,7 +195,10 @@ export function ControlStatusBar({ onOpenDevice }: { onOpenDevice: (mac: string)
               </div>
             </div>
           ))}
-          {(limited > 0 || Boolean(status.error)) && !action.armed && (
+          {sortedAlerts.length > 0 && (
+            <AttentionAlertRows items={sortedAlerts} onNavigate={onNavigateTab ? openAlertTarget : undefined} />
+          )}
+          {(limited > 0 || Boolean(status?.error)) && !action.armed && (
             <div className="control-row justify-end">
               <Button className="control-action" variant="ghost" disabled={action.busy}
                 onClick={() => void action.request({ action: "clear" }, tr("解除全部设备限制"))}>

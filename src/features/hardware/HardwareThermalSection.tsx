@@ -6,6 +6,7 @@ import type { FanCommand, FanTelemetry, NetworkSnapshot, StorageDrive } from "..
 import { CpuFreqRow } from "../../components/control/CpuFreqRow";
 import { findEQ13Drives } from "../../components/eq13/EQ13Chassis";
 import { EQ13ThermalZones } from "../../components/eq13/EQ13ThermalZones";
+import { EQ13TrendStrip } from "../../components/eq13/EQ13TrendStrip";
 import { CapsuleSeg, OutlineSeg } from "../../components/v5/UniFiPrimitives";
 
 export function PwmFanCurveSvg({ fan, cpuTemp, compact = false }: { fan?: FanTelemetry; cpuTemp?: number; compact?: boolean }) {
@@ -302,6 +303,7 @@ export function HardwareThermalSection({
         </div>
 
         <EQ13ThermalZones sensors={snap.router.thermalSensors ?? []} />
+        <EQ13TrendStrip />
 
         <div className="border-t border-[var(--u5-hairline)] pt-2 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
           Beelink MSC 2.0 EC ({tr("暂无转速")})

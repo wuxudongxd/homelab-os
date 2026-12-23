@@ -75,6 +75,7 @@ const AGENT_ONLY = {
   "agent/internal/config/site_proxy.go": /^本机$/,
   "agent/internal/gateway/wan_speed.go": /^(大学|学院|校园|电信|联通|移动)$/,
   "agent/routes_monitoring.go": /^(解锁|锁定)$/,
+  "agent/internal/insights/ha_spatial.go": /^(待机|关机|空闲|关闭|休眠|已停止|已完成|\s*(电池|电量))/,
 };
 
 test("I18N03: every message of the agent has an English version", () => {

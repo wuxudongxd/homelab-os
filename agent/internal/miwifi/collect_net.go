@@ -202,6 +202,9 @@ func (c *HTTPClient) FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool
 			Channel     string     `json:"channel"`
 			TxPwr       string     `json:"txpwr"`
 			Hidden      string     `json:"hidden"`
+			IfType      string     `json:"iftype"`
+			Type        string     `json:"type"`
+			IsGuest     FlexInt64  `json:"is_guest"`
 			Signal      *FlexInt64 `json:"signal"`
 			ChannelInfo struct {
 				Channel   FlexInt64 `json:"channel"`
@@ -236,6 +239,12 @@ func (c *HTTPClient) FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool
 			bw, _ = strconv.Atoi(strings.TrimSpace(r.Bandwidth))
 		}
 		ifname := strings.TrimSpace(r.Ifname)
+		lowIface := strings.ToLower(ifname)
+		isGuest := r.IsGuest == 1 ||
+			strings.EqualFold(strings.TrimSpace(r.IfType), "guest") ||
+			strings.EqualFold(strings.TrimSpace(r.Type), "guest") ||
+			strings.Contains(lowIface, "guest") ||
+			lowIface == "wl2" || lowIface == "wl3"
 		band := "2.4 GHz"
 		if ch > 14 || strings.EqualFold(ifname, "wl0") {
 			band = "5 GHz"
@@ -246,7 +255,7 @@ func (c *HTTPClient) FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool
 			noise = &v
 		}
 		clients := 0
-		if newSt != nil {
+		if newSt != nil && !isGuest {
 			if band == "5 GHz" {
 				clients = newSt.Clients5G
 			} else {
@@ -264,6 +273,7 @@ func (c *HTTPClient) FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool
 			TxPowerMode:   strings.ToLower(strings.TrimSpace(r.TxPwr)),
 			NoiseFloorDbm: noise,
 			Hidden:        strings.TrimSpace(r.Hidden) == "1",
+			IsGuest:       isGuest,
 			ClientsCount:  clients,
 		})
 	}

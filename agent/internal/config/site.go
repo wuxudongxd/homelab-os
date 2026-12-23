@@ -89,9 +89,12 @@ type SiteConfig struct {
 	RoomPresence     map[string]RoomMapping `json:"roomPresence,omitempty"`
 	DriveRoots       []DriveRoot            `json:"driveRoots,omitempty"`
 	StorageMounts    StorageMountsConfig    `json:"storageMounts,omitempty"`
-	HARecorderDB     string                 `json:"haRecorderDb,omitempty"`
-	HAStorage        string                 `json:"haStorageDir,omitempty"`
-	ProbeTargets     ProbeTargets           `json:"probeTargets,omitempty"`
+	HARecorderDB    string                  `json:"haRecorderDb,omitempty"`
+	HAStorage       string                  `json:"haStorageDir,omitempty"`
+	SpatialDevices  []SpatialDeviceConfig   `json:"spatialDevices,omitempty"`
+	SpecialNodes    []SpecialTopoNodeConfig `json:"specialNodes,omitempty"`
+	GatewaySecurity GatewaySecurityConfig   `json:"gatewaySecurity,omitempty"`
+	ProbeTargets    ProbeTargets            `json:"probeTargets,omitempty"`
 	SpeedNodeLabel   string                 `json:"speedNodeLabel,omitempty"`
 
 	// EscapeInterface is an out-of-band management port that device restrictions never cover.
@@ -289,6 +292,7 @@ func (s *SiteConfig) normalize() {
 		}
 	}
 	s.normalizeStorage()
+	s.normalizePhase2()
 	// Longer keys match before shorter substrings (e.g. "master-bath" before "master").
 	sort.Slice(s.roomKeysSorted, func(i, j int) bool {
 		if len(s.roomKeysSorted[i]) != len(s.roomKeysSorted[j]) {

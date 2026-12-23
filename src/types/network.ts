@@ -156,6 +156,170 @@ export interface GatewayRouterTelemetry {
   dmzEnabled?: boolean;
   upnpEnabled?: boolean;
   qosEnabled?: boolean;
+  ledOn?: boolean;
+  guestWifiEnabled?: boolean;
+  guestWifiSsid?: string;
+}
+
+/** Read-only auxiliary topology branch node (e.g. game accelerator side-router or bridge). */
+export interface SpecialNodeTelemetry {
+  id: string;
+  name: string;
+  role: "game-accelerator" | "bridge" | "nas";
+  label?: string;
+  ip: string;
+  mac?: string;
+  online: boolean;
+  latencyMs?: number;
+}
+
+/** Tailscale peer node status from `tailscale status --json`. */
+export interface TailscalePeerInfo {
+  hostName: string;
+  os?: string;
+  ip?: string;
+  online: boolean;
+  active?: boolean;
+  direct: boolean;
+  relay?: string;
+  lastSeen?: string;
+}
+
+export type SpatialDeviceKind =
+  | "door"
+  | "light"
+  | "climate"
+  | "power-plug"
+  | "appliance"
+  | "speaker"
+  | "router-led";
+
+export interface SpatialDeviceStatus {
+  id: string;
+  name: string;
+  kind: SpatialDeviceKind;
+  roomId?: string;
+  xMm?: number;
+  yMm?: number;
+  state: string;
+  active: boolean;
+  powerW?: number;
+  energyKwh?: number;
+  tempC?: number;
+  batteryPct?: number;
+  illumination?: string;
+  leftTime?: string;
+  warnPower?: boolean;
+  warnTemp?: boolean;
+  updatedAt?: number;
+}
+
+export interface SpatialBatteryItem {
+  id: string;
+  entityId: string;
+  name: string;
+  batteryPct: number;
+  low: boolean;
+  updatedAt?: number;
+}
+
+export interface FloorplanSpatialPayload {
+  ok: boolean;
+  source: string;
+  updatedAt: number;
+  haUrl?: string;
+  devices: SpatialDeviceStatus[];
+  batteries: SpatialBatteryItem[];
+  routerLedOn?: boolean;
+}
+
+export type AttentionCategory =
+  | "battery"
+  | "power"
+  | "thermal"
+  | "storage"
+  | "container"
+  | "cert"
+  | "cron";
+
+export interface AttentionItem {
+  id: string;
+  category: AttentionCategory;
+  severity: "warn" | "bad";
+  title: string;
+  detail: string;
+  targetTab?: "overview" | "topology" | "clients" | "hardware" | "policy" | "docker" | "settings";
+  targetSubTab?: string;
+}
+
+export interface AttentionAlertsPayload {
+  ok: boolean;
+  updatedAt: number;
+  items: AttentionItem[];
+}
+
+export interface TlsCertInfo {
+  domain: string;
+  issuer: string;
+  notBefore: number;
+  notAfter: number;
+  daysLeft: number;
+  status: "ok" | "warn" | "expired";
+}
+
+export interface Authelia24hSummary {
+  configured: boolean;
+  containerName?: string;
+  running: boolean;
+  health?: string;
+  loginSuccess24h: number;
+  loginFailed24h: number;
+  blocked24h: number;
+  updatedAt: number;
+}
+
+export interface SplitDnsSummary {
+  configured: boolean;
+  containerName?: string;
+  running: boolean;
+  health?: string;
+  domain?: string;
+  targetIp?: string;
+}
+
+export interface GatewaySecurityPayload {
+  ok: boolean;
+  updatedAt: number;
+  certs: TlsCertInfo[];
+  authelia: Authelia24hSummary;
+  dns: SplitDnsSummary;
+  tailscale: {
+    online: boolean;
+    ip?: string;
+    version?: string;
+    selfHostName?: string;
+    selfRelay?: string;
+    directPeers: number;
+    relayPeers: number;
+    peers: TailscalePeerInfo[];
+  };
+}
+
+export interface HardwareHistoryPoint {
+  ts: number;
+  cpuTempC?: number;
+  nvme1TempC?: number;
+  nvme2TempC?: number;
+  cpuPct?: number;
+  memPct?: number;
+  diskReadMBs?: number;
+  diskWriteMBs?: number;
+}
+
+export interface HardwareHistoryPayload {
+  ok: boolean;
+  stepSec: number;
+  points: HardwareHistoryPoint[];
 }
 
 /** Wireless band radio telemetry entry from /api/v1/radios. */
@@ -704,6 +868,7 @@ export interface NetworkSnapshot {
     publicState: string;
   };
   apNodes: ApRadioNode[];
+  specialNodes?: SpecialNodeTelemetry[];
   mihomo: {
     rates: RateSample[];
     proxyRates: RateSample[];
@@ -768,9 +933,12 @@ export interface NetworkSnapshot {
     online: boolean;
     version: string;
     subnet: string;
+    selfHostName?: string;
+    selfRelay?: string;
     peersOnline?: number;
     directPeers?: number;
     relayPeers?: number;
+    peers?: TailscalePeerInfo[];
     rxMbps?: number;
     txMbps?: number;
   };

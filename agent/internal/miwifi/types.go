@@ -120,6 +120,7 @@ type RouterStatus struct {
 	WANUpTotal       uint64
 	WANMaxDownBytesS int64
 	WANMaxUpBytesS   int64
+	DevOnlineSec     map[string]int64
 }
 
 // NewStatusSummary captures per-band station counts from /api/misystem/newstatus.
@@ -214,6 +215,7 @@ type RouterRadio struct {
 	TxPowerMode   string // "max" | "mid" | "min"
 	NoiseFloorDbm *int   // populated only when router reports < 0
 	Hidden        bool
+	IsGuest       bool
 	ClientsCount  int
 }
 

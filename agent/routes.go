@@ -48,6 +48,7 @@ func (a *Agent) registerRoutes(mux *http.ServeMux) {
 	(hwBridge{a}).registerBluetooth(mux)
 	(policy6Routes{deps: agentPolicyDeps{a}}).register(mux)
 	(floorplanRoutes{a}).register(mux)
+	(phase2Routes{a}).register(mux)
 	(dbBridge{a}).registerDBRoutes(mux)
 	(staticRoutes{a}).register(mux)
 }

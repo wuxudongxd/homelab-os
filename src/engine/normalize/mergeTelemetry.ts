@@ -148,6 +148,9 @@ function normalizeGatewayRouter(raw: unknown): GatewayRouterTelemetry | undefine
     ...(typeof r.dmzEnabled === "boolean" ? { dmzEnabled: r.dmzEnabled } : {}),
     ...(typeof r.upnpEnabled === "boolean" ? { upnpEnabled: r.upnpEnabled } : {}),
     ...(typeof r.qosEnabled === "boolean" ? { qosEnabled: r.qosEnabled } : {}),
+    ...(typeof r.ledOn === "boolean" ? { ledOn: r.ledOn } : {}),
+    ...(typeof r.guestWifiEnabled === "boolean" ? { guestWifiEnabled: r.guestWifiEnabled } : {}),
+    ...(cleanStr(r.guestWifiSsid) ? { guestWifiSsid: cleanStr(r.guestWifiSsid) } : {}),
   };
 }
 
@@ -670,20 +673,53 @@ export function mergeLiveTelemetry(
     typeof tailscaleRaw?.version === "string" && tailscaleRaw.version
       ? `v${tailscaleRaw.version.replace(/^v/i, "").split("-")[0]}`
       : "--";
+  const rawTailscalePeers = Array.isArray(tailscaleRaw?.peers)
+    ? tailscaleRaw.peers
+        .filter((p) => p && typeof p === "object" && typeof p.hostName === "string" && p.hostName.trim().length > 0)
+        .map((p) => ({
+          hostName: p.hostName.trim(),
+          ...(cleanStr(p.os) ? { os: cleanStr(p.os) } : {}),
+          ...(cleanStr(p.ip) ? { ip: cleanStr(p.ip) } : {}),
+          online: Boolean(p.online),
+          ...(typeof p.active === "boolean" ? { active: p.active } : {}),
+          direct: Boolean(p.direct),
+          ...(cleanStr(p.relay) ? { relay: cleanStr(p.relay) } : {}),
+          ...(cleanStr(p.lastSeen) ? { lastSeen: cleanStr(p.lastSeen) } : {}),
+        }))
+    : undefined;
   const nextTailscale = reuseObjectIfEqual(
     base.tailscale,
     {
       online: Boolean(tailscaleRaw?.online),
       version: cleanTailscaleVersion,
       subnet: typeof tailscaleRaw?.subnet === "string" ? tailscaleRaw.subnet : "",
+      ...(cleanStr(tailscaleRaw?.selfHostName) ? { selfHostName: cleanStr(tailscaleRaw?.selfHostName) } : {}),
+      ...(cleanStr(tailscaleRaw?.selfRelay) ? { selfRelay: cleanStr(tailscaleRaw?.selfRelay) } : {}),
       peersOnline: finiteNum(tailscaleRaw?.peersOnline),
       directPeers: finiteNum(tailscaleRaw?.directPeers),
       relayPeers: finiteNum(tailscaleRaw?.relayPeers),
+      ...(rawTailscalePeers && rawTailscalePeers.length > 0 ? { peers: rawTailscalePeers } : {}),
       rxMbps: finiteNum(tailscaleRaw?.rxMbps),
       txMbps: finiteNum(tailscaleRaw?.txMbps),
     },
-    2,
+    3,
   );
+
+  const rawSpecialNodes = Array.isArray(live?.specialNodes)
+    ? live.specialNodes
+        .filter((n) => n && typeof n === "object" && typeof n.id === "string" && n.id.trim().length > 0 && typeof n.ip === "string" && n.ip.trim().length > 0)
+        .map((n) => ({
+          id: n.id.trim(),
+          name: cleanStr(n.name) || n.id.trim(),
+          role: (n.role === "game-accelerator" || n.role === "bridge" || n.role === "nas" ? n.role : "bridge") as "game-accelerator" | "bridge" | "nas",
+          ...(cleanStr(n.label) ? { label: cleanStr(n.label) } : {}),
+          ip: n.ip.trim(),
+          ...(cleanStr(n.mac) ? { mac: cleanStr(n.mac).toUpperCase() } : {}),
+          online: Boolean(n.online),
+          ...(finiteNum(n.latencyMs) !== undefined ? { latencyMs: finiteNum(n.latencyMs) } : {}),
+        }))
+    : [];
+  const nextSpecialNodes = reuseArrayIfEqual(base.specialNodes ?? [], rawSpecialNodes, (n) => n.id);
 
   const rawServices = Array.isArray(live?.services) ? live.services : [];
   const nextPluginsRaw: SystemPlugin[] = [];
@@ -802,6 +838,7 @@ export function mergeLiveTelemetry(
     wanUptime: total ? (online / total) * 100 : null,
     router: nextRouter,
     apNodes: nextApNodes,
+    ...(nextSpecialNodes.length > 0 ? { specialNodes: nextSpecialNodes } : { specialNodes: undefined }),
     ports: nextPorts,
     clients: nextClients,
     storage: nextStorage,

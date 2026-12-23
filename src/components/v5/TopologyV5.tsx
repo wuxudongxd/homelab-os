@@ -19,6 +19,7 @@ const selectTopologySlice = (s: TelemetryState) => ({
   gatewayRouter: s.snap.gatewayRouter,
   router: s.snap.router,
   apNodes: s.snap.apNodes,
+  specialNodes: s.snap.specialNodes,
   clients: s.snap.clients,
   flows: s.snap.flows,
   ports: s.snap.ports,
