@@ -116,6 +116,25 @@ func TestStorageResolverRecursiveLVMAndMdadmToNVMe(t *testing.T) {
 	if smartMap["vol1"] != "/dev/nvme0" || smartMap["vol2"] != "/dev/nvme1" || smartMap["nvme0"] != "/dev/nvme0" || smartMap["nvme1"] != "/dev/nvme1" {
 		t.Fatalf("unexpected SmartDevicesWith: %+v", smartMap)
 	}
+
+	// Container scenario: /dev/mapper symlink absent inside container, but /sys/block/dm-*/dm/name resolves live
+	// and must override a stale static blockDev hint.
+	writeFixtureFile(t, sysRoot, "block/dm-0/dm/name", "trim_pool_a-0\n")
+	writeFixtureFile(t, sysRoot, "block/dm-1/dm/name", "trim_pool_b-0\n")
+	containerMounts := filepath.Join(tmp, "mounts-container")
+	_ = os.WriteFile(containerMounts, []byte("/dev/mapper/trim_pool_b-0 /vol2/1000 btrfs rw 0 0\n"), 0o600)
+	cRes := (StorageResolver{ProcMounts: containerMounts, SysRoot: sysRoot}).ResolveMount("/vol2/1000", "/dev/dm-0")
+	if cRes.PhysicalDev != "nvme1n1" || cRes.SmartDev != "/dev/nvme1" {
+		t.Fatalf("dm/name container resolution should resolve trim_pool_b-0 -> dm-1 -> nvme1n1, got %+v", cRes)
+	}
+
+	// RAPL unmasked powercap path override via HOMELAB_POWERCAP_DIR.
+	pcDir := t.TempDir()
+	writeFixtureFile(t, pcDir, "intel-rapl/intel-rapl:0/energy_uj", "987654321\n")
+	t.Setenv("HOMELAB_POWERCAP_DIR", pcDir)
+	if uj, ok := ReadRAPLPackageUJ("/sys"); !ok || uj != 987654321 {
+		t.Fatalf("ReadRAPLPackageUJ via HOMELAB_POWERCAP_DIR = (%d, %v), want (987654321, true)", uj, ok)
+	}
 }
 
 func TestHandleSmartNeverInvokesHdparmOnNVMe(t *testing.T) {
@@ -268,8 +287,13 @@ func TestHardwareIOEQ13HDMI2BluetoothWiFiAndUSBSlots(t *testing.T) {
 	if ioSnap.WiFiAdapter == nil || ioSnap.WiFiAdapter.Iface != "wlo1" || ioSnap.WiFiAdapter.Driver != "iwlwifi" || ioSnap.WiFiAdapter.TempC == nil || *ioSnap.WiFiAdapter.TempC != 51.0 {
 		t.Fatalf("WiFiAdapter = %+v", ioSnap.WiFiAdapter)
 	}
-	if len(ioSnap.USBSlots) < 4 {
-		t.Fatalf("USBSlots too short: %+v", ioSnap.USBSlots)
+	if len(ioSnap.USBSlots) != 4 {
+		t.Fatalf("expected 4 base USB slots (internal M.2 BT must not add/occupy external slots): %+v", ioSnap.USBSlots)
+	}
+	for _, sl := range ioSnap.USB2Slots {
+		if sl.State != "empty" {
+			t.Fatalf("internal Bluetooth 8087:0026 must not occupy external USB 2.0 slot: %+v", ioSnap.USB2Slots)
+		}
 	}
 }
 

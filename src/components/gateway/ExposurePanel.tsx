@@ -29,14 +29,29 @@ function Row({ r }: { r: Exposure }) {
   );
 }
 
-export function ExposurePanel() {
+export function ExposurePanel({
+  dualNode = false,
+  wanIsPrivate = false,
+}: {
+  dualNode?: boolean;
+  wanIsPrivate?: boolean;
+} = {}) {
   const { data, status } = useGatewayData<{ entries: Exposure[]; sources: Record<string, boolean> }>("/api/v1/gateway/exposure");
-  const unknown = data && unknownSources(data.sources, { static: tr("防火墙配置"), upnp: tr("UPnP 租约"), kernel: tr("内核规则") });
+  const sourceLabels: Record<string, string> = dualNode
+    ? { static: tr("主路由转发"), upnp: tr("UPnP 租约") }
+    : { static: tr("防火墙配置"), upnp: tr("UPnP 租约"), kernel: tr("内核规则") };
+  const unknown = data && unknownSources(data.sources, sourceLabels);
   const open = data?.entries.filter(r => !isSystem(r)) ?? [];
   const system = data?.entries.filter(isSystem) ?? [];
   return (
     <GatewayPanel title={tr("对外暴露")} status={status || unknown || ""}
-      action={data && <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("{0} 个入口", open.length)}</span>}>
+      action={data && (
+        <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+          {wanIsPrivate && open.length > 0
+            ? tr("{0} 个主路由转发（光猫 NAT 后）", open.length)
+            : tr("{0} 个入口", open.length)}
+        </span>
+      )}>
       {open.length > 0 && <div className="divide-y divide-[var(--u5-hairline)]">{open.map((r, i) => <Row key={i} r={r} />)}</div>}
       {system.length > 0 && (
         <details className="ui-hairline-t">

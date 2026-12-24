@@ -105,7 +105,7 @@ func TestFnOSCapabilitiesHealthAndTelemetry(t *testing.T) {
 	if caps.SQM || caps.ZoneFirewall || caps.DeviceQoS || caps.NikkiRules || caps.DNSQueryStream || caps.DNSRewrites || caps.OTACheck || caps.WiFiWalkTest {
 		t.Fatalf("OpenWrt-only capability unexpectedly true: %+v", caps)
 	}
-	if !caps.SambaSharesRead || caps.SambaSharesWrite || !caps.CrontabRead || caps.CrontabWrite || !caps.SystemBackup || !caps.HostReboot || !caps.CaddyRoutes || !caps.Tailscale || !caps.BluetoothGateway || caps.BluetoothRssi {
+	if !caps.SambaSharesRead || caps.SambaSharesWrite || !caps.CrontabRead || caps.CrontabWrite || !caps.SystemBackup || !caps.CaddyRoutes || !caps.Tailscale || !caps.BluetoothGateway || caps.BluetoothRssi {
 		t.Fatalf("unexpected fnOS host/service caps: %+v", caps)
 	}
 

@@ -17,17 +17,29 @@ export function DevicePauseControls({
   wired,
   pauseEnabled = true,
   familyProtected = false,
+  infraDevice = false,
 }: {
   mac: string;
   name: string;
   wired: boolean;
   pauseEnabled?: boolean;
   familyProtected?: boolean;
+  infraDevice?: boolean;
 }) {
   const status = useControlStatus();
   const [note, setNote] = useState<string | null>(null);
   const action = useConfirmedAction();
-  useEffect(() => { void controlStore.refresh(); }, []);
+  useEffect(() => {
+    if (!infraDevice) void controlStore.refresh();
+  }, [infraDevice]);
+
+  if (infraDevice) {
+    return (
+      <p className="control-note py-2">
+        {tr("核心网络或主机设备受保护，不支持暂停上网与远程唤醒")}
+      </p>
+    );
+  }
 
   const entry = deviceControl(status, mac);
   const self = sameMac(status?.operator?.mac, mac);

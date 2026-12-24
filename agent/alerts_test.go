@@ -61,6 +61,7 @@ func TestBuildAttentionAlertsAllSevenCategories(t *testing.T) {
 		},
 		Certs: []dc.TLSCertInfo{
 			{Domain: "app.example.com", DaysLeft: 5, Status: "warn"},
+			{Domain: "old-removed.example.com", DaysLeft: 0, Status: "expired", Orphaned: true},
 		},
 		CronFailures: []dc.CronicleFailure{
 			{JobID: "job-1", Title: "Backup", Code: 1, Description: "exit 1"},
@@ -75,6 +76,15 @@ func TestBuildAttentionAlertsAllSevenCategories(t *testing.T) {
 	for _, wantCat := range []string{"battery", "power", "thermal", "storage", "container", "cert", "cron"} {
 		if _, ok := cats[wantCat]; !ok {
 			t.Fatalf("missing alert category %q in %+v", wantCat, items)
+		}
+	}
+	// Verify orphaned certs are skipped and active cert alert targets topology/access.
+	for _, it := range items {
+		if it.ID == "cert:old-removed.example.com" {
+			t.Fatalf("orphaned cert must not trigger alert: %+v", it)
+		}
+		if it.Category == "cert" && (it.TargetTab != "topology" || it.TargetSubTab != "access") {
+			t.Fatalf("cert alert must target topology/access, got %+v", it)
 		}
 	}
 	// Severity ordering: "bad" alerts must precede "warn" alerts.

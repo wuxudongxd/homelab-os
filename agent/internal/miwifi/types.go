@@ -256,6 +256,7 @@ type QoSDeviceLimit struct {
 
 // QoSInfo summarizes /api/misystem/qos_info.
 type QoSInfo struct {
+	Known          bool
 	Enabled        bool
 	Mode           int
 	UploadBandMbps float64
@@ -294,6 +295,7 @@ type Snapshot struct {
 	Clients      []RouterClient
 	DHCPBindings []DHCPBinding
 	PortForwards []PortForwardRule
+	DMZKnown     bool
 	DMZEnabled   bool
 	UPnP         UPnPInfo
 	QoS          QoSInfo
@@ -315,7 +317,7 @@ type Client interface {
 	FetchPorts(ctx context.Context) ([]RouterPort, string, string, error)
 	FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool, error)
 	FetchDHCPPool(ctx context.Context) (*DHCPPoolInfo, error)
-	FetchPortForwards(ctx context.Context) ([]PortForwardRule, bool, error)
+	FetchPortForwards(ctx context.Context) ([]PortForwardRule, *bool, error)
 	FetchUPnP(ctx context.Context) (UPnPInfo, error)
 	FetchQoS(ctx context.Context) (QoSInfo, error)
 	FetchTopo(ctx context.Context) (*TopoInfo, error)

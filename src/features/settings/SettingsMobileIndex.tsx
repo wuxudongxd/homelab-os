@@ -1,15 +1,16 @@
 import { tr } from "../../i18n/index.ts";
 import { IconChevronRight as ChevronRight, IconSearch as Search } from "../../components/v5/KubaiIcons";
 import { MobileGlassHeader } from "../../components/v5/UniFiPrimitives";
-import { SETTINGS_NAV, type SettingKey } from "./SettingsNavConfig";
+import { SETTINGS_NAV, type SettingKey, type SettingsNavItem } from "./SettingsNavConfig";
 
 interface SettingsMobileIndexProps {
   title: string;
   groups: Array<{ label: string; ids: SettingKey[] }>;
+  items?: SettingsNavItem[];
   onOpenSetting: (id: SettingKey) => void;
 }
 
-export function SettingsMobileIndex({ title, groups, onOpenSetting }: SettingsMobileIndexProps) {
+export function SettingsMobileIndex({ title, groups, items = SETTINGS_NAV, onOpenSetting }: SettingsMobileIndexProps) {
   return (
     <div className="flex flex-1 flex-col gap-5 bg-[var(--u5-m-bg)] px-4 pt-2 pb-6 md:hidden">
       <MobileGlassHeader
@@ -30,7 +31,7 @@ export function SettingsMobileIndex({ title, groups, onOpenSetting }: SettingsMo
           <h2 className="px-1 text-[length:var(--u5-fs-sm)] font-medium tracking-wide text-[var(--u5-ink-3)]">{group.label}</h2>
           <div className="u5-m-card divide-y divide-[var(--u5-hairline)] overflow-hidden">
             {group.ids.map((id) => {
-              const item = SETTINGS_NAV.find((n) => n.id === id);
+              const item = items.find((n) => n.id === id) ?? SETTINGS_NAV.find((n) => n.id === id);
               if (!item) return null;
               const Icon = item.icon;
               return (

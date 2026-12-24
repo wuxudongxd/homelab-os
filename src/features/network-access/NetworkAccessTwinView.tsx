@@ -26,6 +26,7 @@ import {
   buildFallbackAccess,
   getNonDerpPeers,
   pickBestDerp,
+  resolveExposureSummary,
   spotlightSummaryText,
   summarizeRouterBandCounts,
   visitorPathText,
@@ -46,6 +47,7 @@ interface NetworkAccessTwinViewProps {
 interface SidebarProps {
   snap: NetworkSnapshot;
   access: NetworkAccessPayload;
+  loaded: boolean;
   spotlight: NetworkAccessSpotlight;
   inspect: NetworkAccessInspectTarget;
   onSpotlightChange: (next: NetworkAccessSpotlight) => void;
@@ -55,6 +57,7 @@ interface SidebarProps {
 function NetworkAccessSidebar({
   snap,
   access,
+  loaded,
   spotlight,
   inspect,
   onSpotlightChange,
@@ -63,6 +66,7 @@ function NetworkAccessSidebar({
   const peersCount = useMemo(() => getNonDerpPeers(access.tailscale.peers).length, [access.tailscale.peers]);
   const bestDerp = useMemo(() => pickBestDerp(access), [access]);
   const bandCounts = useMemo(() => summarizeRouterBandCounts(snap), [snap]);
+  const exposure = useMemo(() => resolveExposureSummary(snap, access), [snap, access]);
   const routeCount = access.caddy.totalRoutes || access.caddy.routes.length;
 
   const spotlightItems: ReadonlyArray<{
@@ -91,13 +95,13 @@ function NetworkAccessSidebar({
     {
       id: "derp",
       label: tr("DERP 与 NAT"),
-      meta: isValidNum(bestDerp.latencyMs) ? `${Math.round(bestDerp.latencyMs)}ms` : "—",
+      meta: loaded && isValidNum(bestDerp.latencyMs) ? `${Math.round(bestDerp.latencyMs)}ms` : "—",
       icon: <IconCloud size={14} />,
     },
     {
       id: "gateway",
       label: tr("Caddy 与 SSO"),
-      meta: String(routeCount),
+      meta: loaded ? String(routeCount) : "—",
       icon: <IconShieldCheck size={14} />,
     },
     {
@@ -113,6 +117,14 @@ function NetworkAccessSidebar({
       icon: <IconGlobe size={14} />,
     },
   ];
+
+  const exposureLabel = !loaded
+    ? "—"
+    : exposure.wanIsPrivate
+      ? isValidNum(exposure.portForwards) && exposure.portForwards > 0
+        ? tr("NAT 后 ({0} 转发)", exposure.portForwards)
+        : tr("光猫 NAT 后")
+      : String(exposure.publicExposed);
 
   return (
     <aside className="na-sidebar u5-pane-scroll" aria-label={tr("路径筛选与节点导航")}>
@@ -152,23 +164,23 @@ function NetworkAccessSidebar({
       <div className="na-side-boundary">
         <div className="na-side-heading !px-0">{tr("安全边界")}</div>
         <div className="na-boundary-row">
-          <span>{tr("公网端口暴露")}</span>
+          <span>{tr("公网暴露")}</span>
           <span
-            className={`na-boundary-val ${access.architecture.publicExposedPorts === 0 ? "na-boundary-val-ok" : ""}`}
+            className={`na-boundary-val ${loaded && exposure.publicExposed === 0 ? "na-boundary-val-ok" : ""}`}
           >
-            {access.architecture.publicExposedPorts}
+            {exposureLabel}
           </span>
         </div>
         <div className="na-boundary-row">
           <span>{tr("子网路由")}</span>
           <span className="na-boundary-val">
-            {access.architecture.subnetRouting ? tr("已开启") : tr("已关闭")}
+            {!loaded ? "—" : access.architecture.subnetRouting ? tr("已开启") : tr("已关闭")}
           </span>
         </div>
         <div className="na-boundary-row">
           <span>{tr("网关认证")}</span>
           <span className="na-boundary-val">
-            {access.authelia.running ? "Authelia" : "—"}
+            {!loaded ? "—" : access.authelia.running ? "Authelia" : tr("未运行")}
           </span>
         </div>
         <div className="na-visitor-chip">
@@ -182,7 +194,7 @@ function NetworkAccessSidebar({
             }`}
             aria-hidden="true"
           />
-          <span className="truncate">{visitorPathText(access.visitor.via)}</span>
+          <span className="truncate">{loaded ? visitorPathText(access.visitor.via) : "—"}</span>
         </div>
       </div>
     </aside>
@@ -239,6 +251,7 @@ export function NetworkAccessTwinView({
     );
   }, [loadAccess, live]);
 
+  const loaded = payload !== null;
   const access = useMemo(
     () => payload ?? buildFallbackAccess(snap),
     [payload, snap],
@@ -256,13 +269,14 @@ export function NetworkAccessTwinView({
     setInspectorOpen(true);
   }, []);
 
-  const updatedLabel = access.updatedAt > 0 ? formatClock(access.updatedAt * 1000) : "—";
+  const updatedLabel = loaded && access.updatedAt > 0 ? formatClock(access.updatedAt * 1000) : "—";
 
   return (
     <div className="na-shell">
       <NetworkAccessSidebar
         snap={snap}
         access={access}
+        loaded={loaded}
         spotlight={spotlight}
         inspect={inspect}
         onSpotlightChange={setSpotlight}
@@ -302,6 +316,7 @@ export function NetworkAccessTwinView({
           <NetworkAccessSvgCanvas
             snap={snap}
             access={access}
+            loaded={loaded}
             spotlight={spotlight}
             selectedNode={selectedNode}
             onSelectNode={handleSelectNode}
@@ -313,6 +328,7 @@ export function NetworkAccessTwinView({
         <NetworkAccessInspector
           snap={snap}
           access={access}
+          loaded={loaded}
           target={inspect}
           onSwitchInspect={handleSelectInspect}
           onClose={() => setInspectorOpen(false)}

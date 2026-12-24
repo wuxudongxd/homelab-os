@@ -184,7 +184,8 @@ function EQ13TopLid({
   const { nvme0, nvme1 } = findEQ13Drives(storage ?? []);
   const nvme0Temp = online && nvme0?.tempC && nvme0.tempC > 0 ? nvme0.tempC : undefined;
   const nvme1Temp = online && nvme1?.tempC && nvme1.tempC > 0 ? nvme1.tempC : undefined;
-  const raplW = online && typeof router?.cpuPowerW === "number" ? `${router.cpuPowerW.toFixed(1)}W` : "—";
+  const powerW = online ? (router?.cpuPowerW ?? router?.powerWatts) : undefined;
+  const raplW = typeof powerW === "number" ? `${powerW.toFixed(1)}W` : null;
   const memPct =
     online && router?.memUsedGb != null && router?.memTotalGb
       ? Math.min(100, Math.round((router.memUsedGb / router.memTotalGb) * 100))
@@ -281,9 +282,11 @@ function EQ13TopLid({
           <text y="-32" textAnchor="middle" fill="#e2e8f0" fontSize="15" fontWeight="700">
             N100 {cpuTemp != null ? `${Math.round(cpuTemp)}°C` : "—"}
           </text>
-          <text y="46" textAnchor="middle" fill="#94a3b8" fontSize="13" fontWeight="600">
-            RAPL {raplW}
-          </text>
+          {raplW && (
+            <text y="46" textAnchor="middle" fill="#94a3b8" fontSize="13" fontWeight="600">
+              RAPL {raplW}
+            </text>
+          )}
         </g>
 
         {/* Left vertical 16GB DDR5 SO-DIMM (spd5118) */}
@@ -341,7 +344,8 @@ function EQ13TopLid({
             AX201 Wi-Fi / BT
           </text>
           <text x="16" y="48" fill="#94a3b8" fontSize="12">
-            {wifiTemp != null ? `${Math.round(wifiTemp)}°C` : "—"} / {io?.bluetooth?.hci || "hci0"}
+            {wifiTemp != null ? `${Math.round(wifiTemp)}°C` : "—"}
+            {io?.bluetooth?.present ? ` / ${io.bluetooth.hci}` : ""}
           </text>
         </g>
 

@@ -277,7 +277,10 @@ func (p *Poller) pollSlow(ctx context.Context) {
 	}
 	if pfErr == nil {
 		p.snap.PortForwards = pfs
-		p.snap.DMZEnabled = dmzOn
+		if dmzOn != nil {
+			p.snap.DMZKnown = true
+			p.snap.DMZEnabled = *dmzOn
+		}
 	}
 	if upnpErr == nil {
 		p.snap.UPnP = upnp

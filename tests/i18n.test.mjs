@@ -226,7 +226,11 @@ test("I18N09: every agent field written with Chinese text is translated", () => 
   // Rule names and ports go through policyHelpers, labels are checked by id below, command output is not shown.
   const shownElsewhere = new Set(["name", "label", "interface", "output", "protoPort"]);
   // Keys of lookup tables inside the agent, not of its answers.
-  for (const key of ["start", "stop", "restart", "nxdomain", "redial", "ipv4", "prefix", "failure", "recovered", "interrupted", "gap"]) shownElsewhere.add(key);
+  for (const key of [
+    "start", "stop", "restart", "nxdomain", "redial", "ipv4", "prefix", "failure", "recovered", "interrupted", "gap",
+    "nyc", "sfo", "sin", "fra", "syd", "bom", "blr", "tok", "lhr", "dfw", "sea", "sao", "ord", "den", "ams", "jnb",
+    "mia", "lax", "par", "mad", "hkg", "tor", "waw", "dbi", "hnl", "nai", "nue", "iad", "hel",
+  ]) shownElsewhere.add(key);
   const missing = new Set();
   for (const code of files) {
     for (const [, key, field, set, text] of code.matchAll(/(?:"(\w+)":|\b([A-Z]\w+):|\.([A-Z]\w+)(?:, \w+(?:\.\w+)?)? \+?=)\s*(?:fmt\.Sprintf\()?[^,\n]*?"([^"\n]*[\u4e00-\u9fff][^"\n]*)"/g)) {

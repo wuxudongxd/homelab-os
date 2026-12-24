@@ -14,6 +14,7 @@ import {
 import type { ClientDevice, NetworkAccessInspectTarget, NetworkAccessPayload, NetworkSnapshot } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
 import { isDualNodeMode, isFnosMode, resolveCapabilities } from "../../engine/capabilities";
+import { isRouterOrApClient } from "../../lib/clientGuards";
 import { dataVolumes } from "../../engine/liveAdapter";
 import { IspCarrierLogo } from "../../components/IspCarrierLogo";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
@@ -136,7 +137,9 @@ export function OverviewMobile({
   const fnosMode = isFnosMode(caps);
   const dualNode = isDualNodeMode(caps) && Boolean(snap.gatewayRouter);
   const hasClientRssi = caps.radioPerClientRssi;
-  const wifiOnline = snap.clients.filter((c) => c.online && (c.band === "5g" || c.band === "2.4g" || c.band === "iot"));
+  const wifiOnline = snap.clients.filter(
+    (c) => !isRouterOrApClient(c, snap) && c.online && (c.band === "5g" || c.band === "2.4g" || c.band === "iot"),
+  );
   const wifi5gCount = wifiOnline.filter((c) => c.band === "5g").length;
   const wifi24gCount = wifiOnline.length - wifi5gCount;
   const volumes = dataVolumes(snap.storage);
@@ -210,9 +213,9 @@ export function OverviewMobile({
             <Cpu size={14} className="text-[var(--u5-ink-3)]" />
             <span>{upPorts}</span>
           </button>
-          <button type="button" onClick={onOpenRadio} className="inline-flex items-center gap-1 active:opacity-70" aria-label={tr("无线 AP")}>
+          <button type="button" onClick={onOpenRadio} className="inline-flex items-center gap-1 active:opacity-70" aria-label={dualNode ? tr("无线频段") : tr("无线 AP")}>
             <Wifi size={14} className="text-[var(--u5-ink-3)]" />
-            <span>{snap.apNodes.length}</span>
+            <span>{dualNode ? Math.max(snap.apNodes.length, 2) : snap.apNodes.length}</span>
           </button>
           <button type="button" onClick={onOpenClients} className="inline-flex items-center gap-1 active:opacity-70" aria-label={tr("在线终端")}>
             <Laptop size={14} className="text-[var(--u5-ink-3)]" />

@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"log"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -11,20 +15,99 @@ import (
 )
 
 const (
-	hwHistoryStepSec  = 120
-	hwHistoryCapacity = 720 // 24 hours at 2-minute resolution
+	hwHistoryStepSec   = 120
+	hwHistoryCapacity  = 720 // 24 hours at 2-minute resolution
+	hwHistoryFileName  = "hardware-history.json"
+	hwHistoryMaxBytes  = 512 << 10
+	hwHistoryMaxAgeSec = 24 * 3600
 )
 
-// HardwareHistoryStore maintains a 24-hour in-memory ring buffer of host thermal,
-// CPU/memory, and aggregate disk I/O telemetry for mini-trend sparklines.
+// HardwareHistoryStore maintains a 24-hour ring buffer of host thermal,
+// CPU/memory, and aggregate disk I/O telemetry for mini-trend sparklines,
+// optionally persisted atomically to <dataDir>/hardware-history.json.
 type HardwareHistoryStore struct {
 	mu     sync.Mutex
+	path   string
+	loaded bool
 	points []model.HardwareHistoryPoint
 }
 
 func NewHardwareHistoryStore() *HardwareHistoryStore {
 	return &HardwareHistoryStore{
 		points: make([]model.HardwareHistoryPoint, 0, 64),
+	}
+}
+
+// NewHardwareHistoryStoreAt creates a store backed by <dataDir>/hardware-history.json and loads recent points.
+func NewHardwareHistoryStoreAt(dataDir string) *HardwareHistoryStore {
+	h := NewHardwareHistoryStore()
+	h.BindDataDir(dataDir)
+	return h
+}
+
+// BindDataDir lazily attaches a data directory and restores up to 24h of persisted points once.
+func (h *HardwareHistoryStore) BindDataDir(dataDir string) {
+	if h == nil || strings.TrimSpace(dataDir) == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.loaded {
+		return
+	}
+	h.path = filepath.Join(strings.TrimSpace(dataDir), hwHistoryFileName)
+	h.loaded = true
+	h.loadLocked(time.Now().Unix())
+}
+
+func (h *HardwareHistoryStore) loadLocked(nowUnix int64) {
+	if h.path == "" {
+		return
+	}
+	info, err := os.Lstat(h.path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > hwHistoryMaxBytes {
+		return
+	}
+	raw, err := os.ReadFile(h.path)
+	if err != nil {
+		return
+	}
+	var saved struct {
+		Points []model.HardwareHistoryPoint `json:"points"`
+	}
+	if json.Unmarshal(raw, &saved) != nil || len(saved.Points) == 0 {
+		return
+	}
+	cutoff := nowUnix - hwHistoryMaxAgeSec
+	var clean []model.HardwareHistoryPoint
+	var lastTs int64
+	for _, pt := range saved.Points {
+		if pt.Ts <= lastTs || pt.Ts < cutoff || pt.Ts > nowUnix+300 {
+			continue
+		}
+		clean = append(clean, pt)
+		lastTs = pt.Ts
+	}
+	if len(clean) > hwHistoryCapacity {
+		clean = clean[len(clean)-hwHistoryCapacity:]
+	}
+	if len(clean) > 0 && len(h.points) == 0 {
+		h.points = clean
+	}
+}
+
+func persistHardwareHistory(path string, pts []model.HardwareHistoryPoint) {
+	if path == "" || len(pts) == 0 {
+		return
+	}
+	raw, err := json.Marshal(struct {
+		Points []model.HardwareHistoryPoint `json:"points"`
+	}{Points: pts})
+	if err != nil || len(raw) > hwHistoryMaxBytes {
+		return
+	}
+	if err := atomicWriteFile(path, raw, 0o600); err != nil {
+		log.Printf("hardwareHistory save failed: %v", err)
 	}
 }
 
@@ -120,43 +203,55 @@ func (h *HardwareHistoryStore) Record(now time.Time, sys SystemTelemetry, disks 
 	}
 	pt := buildHardwareHistoryPoint(now, sys, disks, ioRates)
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	var persistPath string
+	var persistCopy []model.HardwareHistoryPoint
+	appended := false
 
 	if len(h.points) == 0 {
 		h.points = append(h.points, pt)
-		return
+		appended = true
+	} else {
+		last := &h.points[len(h.points)-1]
+		if pt.Ts-last.Ts < hwHistoryStepSec {
+			if last.CPUTempC == nil && pt.CPUTempC != nil {
+				last.CPUTempC = pt.CPUTempC
+			}
+			if last.NVMe1TempC == nil && pt.NVMe1TempC != nil {
+				last.NVMe1TempC = pt.NVMe1TempC
+			}
+			if last.NVMe2TempC == nil && pt.NVMe2TempC != nil {
+				last.NVMe2TempC = pt.NVMe2TempC
+			}
+			if last.CPUPct == nil && pt.CPUPct != nil {
+				last.CPUPct = pt.CPUPct
+			}
+			if last.MemPct == nil && pt.MemPct != nil {
+				last.MemPct = pt.MemPct
+			}
+			if last.DiskReadMBs == nil && pt.DiskReadMBs != nil {
+				last.DiskReadMBs = pt.DiskReadMBs
+			}
+			if last.DiskWriteMBs == nil && pt.DiskWriteMBs != nil {
+				last.DiskWriteMBs = pt.DiskWriteMBs
+			}
+		} else if len(h.points) >= hwHistoryCapacity {
+			copy(h.points, h.points[1:])
+			h.points[len(h.points)-1] = pt
+			appended = true
+		} else {
+			h.points = append(h.points, pt)
+			appended = true
+		}
 	}
-	last := &h.points[len(h.points)-1]
-	if pt.Ts-last.Ts < hwHistoryStepSec {
-		if last.CPUTempC == nil && pt.CPUTempC != nil {
-			last.CPUTempC = pt.CPUTempC
-		}
-		if last.NVMe1TempC == nil && pt.NVMe1TempC != nil {
-			last.NVMe1TempC = pt.NVMe1TempC
-		}
-		if last.NVMe2TempC == nil && pt.NVMe2TempC != nil {
-			last.NVMe2TempC = pt.NVMe2TempC
-		}
-		if last.CPUPct == nil && pt.CPUPct != nil {
-			last.CPUPct = pt.CPUPct
-		}
-		if last.MemPct == nil && pt.MemPct != nil {
-			last.MemPct = pt.MemPct
-		}
-		if last.DiskReadMBs == nil && pt.DiskReadMBs != nil {
-			last.DiskReadMBs = pt.DiskReadMBs
-		}
-		if last.DiskWriteMBs == nil && pt.DiskWriteMBs != nil {
-			last.DiskWriteMBs = pt.DiskWriteMBs
-		}
-		return
+	if appended && h.path != "" {
+		persistPath = h.path
+		persistCopy = make([]model.HardwareHistoryPoint, len(h.points))
+		copy(persistCopy, h.points)
 	}
-	if len(h.points) >= hwHistoryCapacity {
-		copy(h.points, h.points[1:])
-		h.points[len(h.points)-1] = pt
-		return
+	h.mu.Unlock()
+	if persistPath != "" {
+		persistHardwareHistory(persistPath, persistCopy)
 	}
-	h.points = append(h.points, pt)
 }
 
 func (h *HardwareHistoryStore) Snapshot() model.HardwareHistoryResponse {
@@ -178,6 +273,7 @@ func recordHardwareHistoryFromCache(a *Agent) {
 	if a == nil || a.sub.hwHistory == nil {
 		return
 	}
+	a.sub.hwHistory.BindDataDir(a.life.cfg.DataDir)
 	a.cache.mu.RLock()
 	sys := a.cache.cachedSystem
 	disks := append([]DiskTelemetry(nil), a.cache.cachedDisks...)

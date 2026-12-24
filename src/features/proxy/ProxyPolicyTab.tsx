@@ -257,6 +257,7 @@ interface PolicyViewSharedProps {
   setShowInternalGroups: (fn: (v: boolean) => boolean) => void;
   regionPoolsList: RegionPool[];
   totalRules: number;
+  showRuleProviders: boolean;
   nodeMap: NodeMap;
   selectionMap: Map<string, string>;
   switchingGroupId: string | null;
@@ -278,6 +279,7 @@ function PolicyGroupTelemetryCard({
   group,
   activeLeaf,
   ruleProviders,
+  showRuleProviders,
   flows,
   analytics24h,
   analyticsLoading,
@@ -287,6 +289,7 @@ function PolicyGroupTelemetryCard({
   group: ProxyGroup;
   activeLeaf: string;
   ruleProviders: NetworkSnapshot["ruleProviders"];
+  showRuleProviders: boolean;
   flows: NetworkSnapshot["flows"];
   analytics24h: LiveTrafficAnalyticsResponse | null;
   analyticsLoading: boolean;
@@ -358,16 +361,18 @@ function PolicyGroupTelemetryCard({
             {tr("{0} 条命中规则", allMatchedRules.length)}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onOpenAllRules}
-          className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline"
-        >
-          {tr("查看全部规则集")}
-        </button>
+        {showRuleProviders && (
+          <button
+            type="button"
+            onClick={onOpenAllRules}
+            className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline"
+          >
+            {tr("查看全部规则集")}
+          </button>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <div className={`grid grid-cols-1 gap-2.5 ${showRuleProviders || matchedProviders.length > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
         <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/75 px-3.5 py-2.5">
           <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("全部命中规则 24h 流量")}</div>
           <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
@@ -396,19 +401,21 @@ function PolicyGroupTelemetryCard({
           </div>
         </div>
 
-        <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/75 px-3.5 py-2.5">
-          <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("直接绑定规则集")}</div>
-          <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-            {tr("{0} 个", matchedProviders.length)}
+        {(showRuleProviders || matchedProviders.length > 0) && (
+          <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/75 px-3.5 py-2.5">
+            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("直接绑定规则集")}</div>
+            <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+              {tr("{0} 个", matchedProviders.length)}
+            </div>
+            <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+              {providerRuleSum > 0
+                ? tr("共 {0} 条规则", providerRuleSum.toLocaleString())
+                : matchedRuleSetCount > 0
+                  ? tr("相关命中 {0} 个规则集", matchedRuleSetCount)
+                  : "—"}
+            </div>
           </div>
-          <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-            {providerRuleSum > 0
-              ? tr("共 {0} 条规则", providerRuleSum.toLocaleString())
-              : matchedRuleSetCount > 0
-                ? tr("相关命中 {0} 个规则集", matchedRuleSetCount)
-                : "—"}
-          </div>
-        </div>
+        )}
       </div>
 
       {matchedTopRules.length > 0 && (
@@ -504,7 +511,9 @@ function PolicyGroupTelemetryCard({
         <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/50 px-4 py-4 text-center text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
           {analyticsLoading
             ? tr("正在加载该策略组近 24 小时命中数据…")
-            : tr("近 24 小时暂无命中该策略组的规则记录，可点击右上角查看全部规则集。")}
+            : showRuleProviders
+              ? tr("近 24 小时暂无命中该策略组的规则记录，可点击右上角查看全部规则集。")
+              : tr("近 24 小时暂无命中该策略组的流量记录")}
         </div>
       )}
     </section>
@@ -526,6 +535,7 @@ function PolicyDesktopView({
   setShowInternalGroups,
   regionPoolsList,
   totalRules,
+  showRuleProviders,
   nodeMap,
   selectionMap,
   switchingGroupId,
@@ -551,7 +561,7 @@ function PolicyDesktopView({
           options={[
             { id: "groups", label: tr("策略组##页签") },
             { id: "regions", label: tr("地区池##页签") },
-            { id: "rules", label: tr("规则集##页签") },
+            ...(showRuleProviders ? [{ id: "rules" as const, label: tr("规则集##页签") }] : []),
           ]}
         />
 
@@ -648,7 +658,9 @@ function PolicyDesktopView({
               ? ` / ${fmtBytes(snap.mihomo.memoryMb * 1024 * 1024)}`
               : ""}
           </span>
-          <span>{tr("{0} 条规则", totalRules.toLocaleString())}</span>
+          {(showRuleProviders || totalRules > 0) && (
+            <span>{tr("{0} 条规则", totalRules.toLocaleString())}</span>
+          )}
         </div>
       </aside>
 
@@ -683,7 +695,9 @@ function PolicyDesktopView({
                   : tr("规则集合与故障记录 ({0})", snap.ruleProviders.length)}
               </span>
               <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-                {tr("{0} / {1} / 共 {2} 条分流规则", snap.mihomo.version, snap.mihomo.tunStack, totalRules.toLocaleString())}
+                {showRuleProviders || totalRules > 0
+                  ? tr("{0} / {1} / 共 {2} 条分流规则", snap.mihomo.version, snap.mihomo.tunStack, totalRules.toLocaleString())
+                  : `${snap.mihomo.version} / ${snap.mihomo.tunStack}`}
               </span>
             </div>
           )}
@@ -740,6 +754,7 @@ function PolicyDesktopView({
               group={activePolicyGroup}
               activeLeaf={activeLeaf}
               ruleProviders={snap.ruleProviders}
+              showRuleProviders={showRuleProviders}
               flows={snap.flows}
               analytics24h={analytics24h}
               analyticsLoading={analyticsLoading}
@@ -752,7 +767,7 @@ function PolicyDesktopView({
         {policySubView === "regions" && (
           <PolicyRegionsGrid regionPools={regionPoolsList} selectionMap={selectionMap} nodeMap={nodeMap} />
         )}
-        {policySubView === "rules" && <PolicyRulesView snap={snap} compact={false} />}
+        {policySubView === "rules" && showRuleProviders && <PolicyRulesView snap={snap} compact={false} />}
       </main>
     </div>
   );
@@ -770,6 +785,7 @@ function PolicyMobileView({
   showInternalGroups,
   setShowInternalGroups,
   regionPoolsList,
+  showRuleProviders,
   nodeMap,
   selectionMap,
   switchingGroupId,
@@ -876,7 +892,7 @@ function PolicyMobileView({
           [
             { id: "groups" as const, label: tr("策略组 {0}", primaryPolicyGroups.length) },
             { id: "regions" as const, label: tr("地区池 {0}", regionPoolsList.length) },
-            ...(resolveCapabilities(snap).mihomoRuleProviders || snap.ruleProviders.length > 0
+            ...(showRuleProviders
               ? [{ id: "rules" as const, label: tr("规则集 {0}", snap.ruleProviders.length) }]
               : []),
           ]
@@ -999,7 +1015,7 @@ function PolicyMobileView({
       {policySubView === "regions" && (
         <PolicyRegionsGrid regionPools={regionPoolsList} selectionMap={selectionMap} nodeMap={nodeMap} />
       )}
-      {policySubView === "rules" && <PolicyRulesView snap={snap} compact />}
+      {policySubView === "rules" && showRuleProviders && <PolicyRulesView snap={snap} compact />}
     </div>
   );
 }
@@ -1096,9 +1112,12 @@ export function ProxyPolicyTab({
     });
   };
 
+  const showRuleProviders = resolveCapabilities(snap).mihomoRuleProviders || snap.ruleProviders.length > 0;
+  const effectiveSubView: PolicySubView = !showRuleProviders && policySubView === "rules" ? "groups" : policySubView;
+
   const shared: PolicyViewSharedProps = {
     snap,
-    policySubView,
+    policySubView: effectiveSubView,
     setPolicySubView,
     policyQuery,
     setPolicyQuery,
@@ -1111,6 +1130,7 @@ export function ProxyPolicyTab({
     setShowInternalGroups,
     regionPoolsList,
     totalRules,
+    showRuleProviders,
     nodeMap,
     selectionMap,
     switchingGroupId,

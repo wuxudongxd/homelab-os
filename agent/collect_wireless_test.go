@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"homelab-agent/internal/config"
+	"homelab-agent/internal/miwifi"
 )
 
 func installWirelessTestEnv(t *testing.T, site *config.SiteConfig, dataDir string) {
@@ -586,5 +587,45 @@ func TestBuildAPNodesTelemetry(t *testing.T) {
 	}
 	if satAP.Channel5g != "" || satAP.Channel24g != "" {
 		t.Fatalf("mesh satellite should not copy primary AP channels: %+v", satAP)
+	}
+}
+
+func TestSyncMiWiFiRadiosCacheRecordsHistoryWithoutStarvingCheck(t *testing.T) {
+	dir := t.TempDir()
+	a := &Agent{}
+	a.sub.radioHistory = NewRadioHistoryStore(dir)
+
+	noise24, noise5 := -94, -97
+	snap := miwifi.Snapshot{
+		Radios: []miwifi.RouterRadio{
+			{Iface: "wl1", SSID: "Lab24", Band: "2.4 GHz", Enabled: true, Channel: 6, WidthMHz: 20, NoiseFloorDbm: &noise24, ClientsCount: 6},
+			{Iface: "wl0", SSID: "Lab5G", Band: "5 GHz", Enabled: true, Channel: 40, WidthMHz: 80, NoiseFloorDbm: &noise5, ClientsCount: 4},
+		},
+	}
+
+	syncMiWiFiRadiosCache(a, snap)
+
+	a.wireless.mu.Lock()
+	cachedLen := len(a.wireless.cachedRadios)
+	checkedZero := a.wireless.radiosChecked.IsZero()
+	sampledZero := a.wireless.radiosSampled.IsZero()
+	a.wireless.mu.Unlock()
+
+	if cachedLen != 2 {
+		t.Fatalf("expected 2 cached radios, got %d", cachedLen)
+	}
+	if sampledZero {
+		t.Fatalf("expected radiosSampled to be set")
+	}
+	if !checkedZero {
+		t.Fatalf("syncMiWiFiRadiosCache must not bump radiosChecked and starve background refreshRadios")
+	}
+
+	pts := a.sub.radioHistory.Snapshot()
+	if len(pts) != 1 {
+		t.Fatalf("expected 1 recorded radioHistory bucket, got %d", len(pts))
+	}
+	if pts[0].Clients24g != 6 || pts[0].Clients5g != 4 || pts[0].Noise24g != -94 || pts[0].Noise5g != -97 {
+		t.Fatalf("unexpected recorded radioHistory point: %+v", pts[0])
 	}
 }

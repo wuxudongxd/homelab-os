@@ -91,7 +91,7 @@ function OverviewSecurityDnsBlock({
       tone: snap.mihomo.online ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink-3)]",
     });
     securityMetrics.push({
-      label: tr("端口转发"),
+      label: snap.gatewayRouter?.wanIsPrivate === true ? tr("主路由转发") : tr("端口转发"),
       value:
         typeof snap.gatewayRouter?.portForwards === "number"
           ? tr("{0} 条", snap.gatewayRouter.portForwards)
@@ -520,7 +520,7 @@ export function OverviewClientsSection({
                     {ap.online ? tr("在线") : tr("离线")}
                   </div>
                   <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                    {tr("{0} 台", ap.clients5g + ap.clients24g + ap.clientsIot)}
+                    {tr("{0} 台", dualNode && snap.apNodes.length === 1 ? wifiClients.length : ap.clients5g + ap.clients24g + ap.clientsIot)}
                   </div>
                 </div>
               </button>
@@ -556,18 +556,27 @@ export function OverviewClientsSection({
           ))}
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[length:var(--u5-fs-sm)]">
-            <span className="font-semibold text-[var(--u5-ink)]">
-              {tr("无线信号覆盖密度")}{" "}
-              <span className={`ml-1.5 font-normal ${bandStatusCls}`}>{bandStatusText}</span>
-            </span>
-            <button type="button" onClick={onOpenFloorplan} className="text-[length:var(--u5-fs-sm)] text-[var(--u5-blue)] hover:underline">
-              {tr("户型图")}
+        {hasClientRssi ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[length:var(--u5-fs-sm)]">
+              <span className="font-semibold text-[var(--u5-ink)]">
+                {tr("无线信号覆盖密度")}{" "}
+                <span className={`ml-1.5 font-normal ${bandStatusCls}`}>{bandStatusText}</span>
+              </span>
+              <button type="button" onClick={onOpenFloorplan} className="text-[length:var(--u5-fs-sm)] text-[var(--u5-blue)] hover:underline">
+                {tr("户型图")}
+              </button>
+            </div>
+            <WifiSignalRuler dots={signalDots} onSelectClient={onOpenClientDetail} />
+          </div>
+        ) : (
+          <div className="flex items-center justify-between border-t border-[var(--u5-hairline)] pt-3 text-[length:var(--u5-fs-sm)]">
+            <span className="font-semibold text-[var(--u5-ink)]">{tr("户型图与空间实景")}</span>
+            <button type="button" onClick={onOpenFloorplan} className="font-medium text-[var(--u5-blue)] hover:underline">
+              {tr("查看户型图")}
             </button>
           </div>
-          <WifiSignalRuler dots={signalDots} onSelectClient={onOpenClientDetail} />
-        </div>
+        )}
       </section>
 
       <section className="flex flex-col gap-2 border-t border-[var(--u5-hairline)] pt-4">

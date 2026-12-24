@@ -108,7 +108,7 @@ func BuildMiWiFiLedger(snap miwifi.Snapshot, neighbors []byte, now int64) DHCPLe
 	for _, b := range snap.DHCPBindings {
 		addr, err := netip.ParseAddr(b.IP)
 		mac := ledgerMAC(b.MAC)
-		if err != nil || !addr.Is4() || mac == "" {
+		if err != nil || !addr.Is4() || addr.IsUnspecified() || mac == "" {
 			continue
 		}
 		r := row(addr.String(), mac)
@@ -121,7 +121,10 @@ func BuildMiWiFiLedger(snap miwifi.Snapshot, neighbors []byte, now int64) DHCPLe
 	for _, cl := range snap.Clients {
 		addr, err := netip.ParseAddr(cl.IP)
 		mac := ledgerMAC(cl.MAC)
-		if err != nil || !addr.Is4() || mac == "" {
+		if err != nil || !addr.Is4() || addr.IsUnspecified() || mac == "" {
+			continue
+		}
+		if isGatewayRouterLedgerAddr(addr.String(), mac, snap) {
 			continue
 		}
 		r := row(addr.String(), mac)
@@ -139,7 +142,12 @@ func BuildMiWiFiLedger(snap miwifi.Snapshot, neighbors []byte, now int64) DHCPLe
 			r.LastSeen = now
 		}
 	}
-	parseLedgerNeighbors(neighbors, now, row, out.Sources)
+	parseLedgerNeighbors(neighbors, now, func(ip, mac string) *LedgerAddress {
+		if isGatewayRouterLedgerAddr(ip, mac, snap) {
+			return &LedgerAddress{}
+		}
+		return row(ip, mac)
+	}, out.Sources)
 	changedMAC := map[string]bool{}
 	for _, r := range rows {
 		if r.Kind == "dynamic" && len(static[r.MAC]) > 0 && !static[r.MAC][r.IP] {
@@ -164,6 +172,34 @@ func BuildMiWiFiLedger(snap miwifi.Snapshot, neighbors []byte, now int64) DHCPLe
 		return netip.MustParseAddr(a.IP).Less(netip.MustParseAddr(b.IP))
 	})
 	return out
+}
+
+func isGatewayRouterLedgerAddr(ip, mac string, snap miwifi.Snapshot) bool {
+	ip = strings.TrimSpace(ip)
+	if ip != "" {
+		if ip == strings.TrimSpace(snap.LANIP) {
+			return true
+		}
+		if snap.DHCPPool != nil && ip == strings.TrimSpace(snap.DHCPPool.LANIP) {
+			return true
+		}
+		if snap.Topo != nil && ip == strings.TrimSpace(snap.Topo.IP) {
+			return true
+		}
+	}
+	mac = ledgerMAC(mac)
+	if mac != "" {
+		if mac == ledgerMAC(snap.LANMAC) {
+			return true
+		}
+		if snap.Status != nil && mac == ledgerMAC(snap.Status.HardwareMAC) {
+			return true
+		}
+		if snap.WAN != nil && mac == ledgerMAC(snap.WAN.MAC) {
+			return true
+		}
+	}
+	return false
 }
 
 func poolPrefixes(raw []byte) (map[string]netip.Prefix, bool) {

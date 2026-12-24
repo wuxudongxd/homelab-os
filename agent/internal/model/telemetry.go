@@ -125,11 +125,12 @@ type GatewayRouterTelemetry struct {
 	IPv6Enabled   bool                `json:"ipv6Enabled"`
 	MLOSupport    bool                `json:"mloSupport,omitempty"`
 	MLOEnabled    bool                `json:"mloEnabled,omitempty"`
-	Ports         []GatewayRouterPort `json:"ports,omitempty"`
+	Ports            []GatewayRouterPort `json:"ports,omitempty"`
 	PortForwards     int                 `json:"portForwards,omitempty"`
-	DMZEnabled       bool                `json:"dmzEnabled,omitempty"`
-	UPnPEnabled      bool                `json:"upnpEnabled,omitempty"`
-	QoSEnabled       bool                `json:"qosEnabled,omitempty"`
+	DMZEnabled       *bool               `json:"dmzEnabled,omitempty"`
+	UPnPEnabled      *bool               `json:"upnpEnabled,omitempty"`
+	QoSEnabled       *bool               `json:"qosEnabled,omitempty"`
+	WanIsPrivate     *bool               `json:"wanIsPrivate,omitempty"`
 	LedOn            *bool               `json:"ledOn,omitempty"`
 	GuestWifiEnabled *bool               `json:"guestWifiEnabled,omitempty"`
 	GuestWifiSsid    string              `json:"guestWifiSsid,omitempty"`
@@ -385,6 +386,7 @@ type TailscalePeerInfo struct {
 	Active     bool   `json:"active,omitempty"`
 	Direct     bool   `json:"direct"`
 	Relay      string `json:"relay,omitempty"`
+	HomeRelay  string `json:"homeRelay,omitempty"`
 	CurAddr    string `json:"curAddr,omitempty"`
 	LinkType   string `json:"linkType,omitempty"` // "lan-direct" | "wan-direct" | "derp" | "offline"
 	IsDerpNode bool   `json:"isDerpNode,omitempty"`
@@ -442,7 +444,7 @@ type CaddyAccessRoute struct {
 	Host     string `json:"host"`
 	Label    string `json:"label,omitempty"`
 	Upstream string `json:"upstream"`
-	Auth     string `json:"auth"` // "sso" | "mixed" | "public" | "tailnet"
+	Auth     string `json:"auth"` // "sso" | "mixed" | "public" | "tailnet" | "sso-portal" | "app-auth"
 	Scope    string `json:"scope,omitempty"`
 }
 
@@ -454,15 +456,25 @@ type NetworkAccessVisitor struct {
 }
 
 type NetworkAccessArchitecture struct {
-	SubnetRouting      bool   `json:"subnetRouting"`
-	PublicExposedPorts int    `json:"publicExposedPorts"`
-	TailnetLock        bool   `json:"tailnetLock"`
-	GatewayModeLabel   string `json:"gatewayModeLabel,omitempty"`
-	PublicDNSProvider  string `json:"publicDnsProvider,omitempty"`
-	PublicDNSDomain    string `json:"publicDnsDomain,omitempty"`
-	PublicDNSTarget    string `json:"publicDnsTarget,omitempty"`
-	RelayContainer     string `json:"relayContainer,omitempty"`
-	RelayRunning       *bool  `json:"relayRunning,omitempty"`
+	SubnetRouting          bool     `json:"subnetRouting"`
+	PublicExposedPorts     int      `json:"publicExposedPorts"`
+	TailnetLock            bool     `json:"tailnetLock"`
+	TailnetLockSigned      *bool    `json:"tailnetLockSigned,omitempty"`
+	TailnetLockTrustedKeys *int     `json:"tailnetLockTrustedKeys,omitempty"`
+	WanIsPrivate           *bool    `json:"wanIsPrivate,omitempty"`
+	RouterPortForwards     *int     `json:"routerPortForwards,omitempty"`
+	GatewayModeLabel       string   `json:"gatewayModeLabel,omitempty"`
+	PublicDNSProvider      string   `json:"publicDnsProvider,omitempty"`
+	PublicDNSDomain        string   `json:"publicDnsDomain,omitempty"`
+	PublicDNSTarget        string   `json:"publicDnsTarget,omitempty"`
+	RelayContainer         string   `json:"relayContainer,omitempty"`
+	RelayRunning           *bool    `json:"relayRunning,omitempty"`
+	InboundRelayContainer  string   `json:"inboundRelayContainer,omitempty"`
+	InboundRelayRunning    *bool    `json:"inboundRelayRunning,omitempty"`
+	InboundRelayProto      string   `json:"inboundRelayProto,omitempty"`
+	MihomoScope            string   `json:"mihomoScope,omitempty"` // "explicit-proxy" | "gateway-transparent"
+	MihomoProxy24hGB       *float64 `json:"mihomoProxy24hGb,omitempty"`
+	MihomoDirect24hGB      *float64 `json:"mihomoDirect24hGb,omitempty"`
 }
 
 type SpecialNodeTelemetry struct {

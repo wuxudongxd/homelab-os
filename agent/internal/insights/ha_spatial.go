@@ -323,17 +323,24 @@ func buildSpatialDevice(
 		}
 	}
 
+	dev.Active = isSpatialActive(cfg.Kind, dev.State, dev.PowerW)
 	if cfg.LeftTimeEntity != "" {
 		if r, ok := readEntity(cfg.LeftTimeEntity); ok {
 			bumpTS(r.ts)
 			low := strings.ToLower(r.state)
-			if low != "" && low != "unknown" && low != "unavailable" && low != "0" && low != "0:00" {
-				dev.LeftTime = r.state
+			if dev.Active && low != "" && low != "unknown" && low != "unavailable" && low != "0" && low != "0:00" {
+				if _, fok := parseHAFloat(r.state); fok {
+					if unit := attrString(r.attrs, "unit_of_measurement"); unit != "" {
+						dev.LeftTime = r.state + " " + unit
+					} else {
+						dev.LeftTime = r.state
+					}
+				} else {
+					dev.LeftTime = r.state
+				}
 			}
 		}
 	}
-
-	dev.Active = isSpatialActive(cfg.Kind, dev.State, dev.PowerW)
 	if cfg.WarnPowerW > 0 && dev.PowerW != nil && *dev.PowerW >= cfg.WarnPowerW {
 		dev.WarnPower = true
 	}

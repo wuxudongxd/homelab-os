@@ -166,6 +166,9 @@ func TestBuildCapabilitiesFNOSAuthOKAndDegraded(t *testing.T) {
 		FanAvailable:        false,
 		HasRotationalDisk:   false,
 		MihomoRuleProviders: false,
+		CPUFreqWritable:     true,
+		HasSambaStatus:      true,
+		HasSystemdReboot:    true,
 		HasTcpdump:          false,
 		HasTraceroute:       true,
 		HasAvahiBrowse:      true,
@@ -212,5 +215,15 @@ func TestBuildCapabilitiesFNOSAuthOKAndDegraded(t *testing.T) {
 	}
 	if !capsDeg.Docker || !capsDeg.Tailscale || !capsDeg.CPUFreqControl {
 		t.Fatalf("host capabilities must remain active when BE3600 is degraded: %+v", capsDeg)
+	}
+
+	// Containerized fnOS host without /sys rw, smbstatus, or systemd must report those 3 caps honestly as false.
+	sigContainer := sigOK
+	sigContainer.CPUFreqWritable = false
+	sigContainer.HasSambaStatus = false
+	sigContainer.HasSystemdReboot = false
+	capsC := BuildCapabilities(rt, site, sigContainer)
+	if capsC.CPUFreqControl || capsC.SambaSessions || capsC.HostReboot {
+		t.Fatalf("containerized host must report false for unwritable cpufreq / missing smbstatus / missing systemd: %+v", capsC)
 	}
 }

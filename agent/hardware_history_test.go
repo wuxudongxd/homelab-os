@@ -62,3 +62,24 @@ func TestHardwareHistoryRingBuffer(t *testing.T) {
 		t.Fatalf("oldest ring timestamp = %d, want %d", snap.Points[0].Ts, wantFirstTs)
 	}
 }
+
+func TestHardwareHistoryPersistenceRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	f64 := func(v float64) *float64 { return &v }
+	sys := SystemTelemetry{TempC: f64(49.5), CPUPct: f64(12.0), MemUsedGB: f64(8.0), MemTotalGB: f64(16.0)}
+
+	s1 := NewHardwareHistoryStoreAt(dir)
+	s1.Record(now.Add(-4*time.Minute), sys, nil, nil)
+	s1.Record(now.Add(-2*time.Minute), sys, nil, nil)
+	s1.Record(now, sys, nil, nil)
+
+	s2 := NewHardwareHistoryStoreAt(dir)
+	snap := s2.Snapshot()
+	if len(snap.Points) != 3 {
+		t.Fatalf("expected 3 restored points after reload, got %d (%+v)", len(snap.Points), snap.Points)
+	}
+	if snap.Points[2].CPUTempC == nil || *snap.Points[2].CPUTempC != 49.5 {
+		t.Fatalf("unexpected restored point: %+v", snap.Points[2])
+	}
+}

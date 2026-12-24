@@ -1,6 +1,7 @@
 import { tr } from "../../i18n/index.ts";
 import type { ApRadioNode, ClientDevice, EthernetPort, NetworkSnapshot } from "../../types/network.ts";
 import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities.ts";
+import { isRouterOrApClient } from "../../lib/clientGuards.ts";
 import { phoneTree } from "../../components/observe/topologyLayout.ts";
 import {
   buildBuckets,
@@ -273,15 +274,15 @@ function makeClientNode(c: ClientDevice, x: number, y: number, withLinkSubtitle:
 }
 
 function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
-  const { snap, groupBy, livingGroups, wiredDirect: rawWiredDirect, bedroomClients, onlineCount, collapsed, narrow } = input;
+  const { snap, groupBy, livingGroups, wiredDirect: rawWiredDirect, bedroomClients, collapsed, narrow } = input;
   const caps = resolveCapabilities(snap);
   const gwRouter = snap.gatewayRouter;
   const dualNode = isDualNodeMode(caps) && Boolean(gwRouter);
   const specialNodes = snap.specialNodes ?? [];
   const hostIp = snap.router.hostIp?.trim() || "";
-  const wiredMinusHost = dualNode && hostIp
-    ? rawWiredDirect.filter((c) => c.ip !== hostIp)
-    : rawWiredDirect;
+  const wiredMinusHost = rawWiredDirect.filter(
+    (c) => !isRouterOrApClient(c, snap) && !(dualNode && hostIp && c.ip === hostIp),
+  );
   const wiredDirect = dedupeSpecialNodeClients(wiredMinusHost, specialNodes);
   const outNodes: TopoNode[] = [];
   const outEdges: TopoEdge[] = [];
@@ -290,7 +291,7 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
   const { rxMbps: wiredDown, txMbps: wiredUp } = measuredRates(wiredDirect);
 
   const allWireless = dedupeSpecialNodeClients(
-    [...livingGroups.flatMap((g) => g.clients), ...bedroomClients],
+    [...livingGroups.flatMap((g) => g.clients), ...bedroomClients].filter((c) => !isRouterOrApClient(c, snap)),
     specialNodes,
   );
   const { apBranches, directBuckets } = partitionByApNodes(snap, allWireless, groupBy, dualNode);
@@ -355,10 +356,13 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
     Boolean(snap.router.modemLabel) ||
     !snap.router.ispCarrierId ||
     snap.router.ispCarrierId === "other";
+  const cleanModemLabel = snap.router.modemLabel
+    ? snap.router.modemLabel.replace(/\u00b7/g, " ").replace(/\s+/g, " ").trim()
+    : "";
   const isp: TopoNode = {
     id: "isp",
     ...ispPos,
-    title: snap.router.modemLabel || (dualNode ? snap.router.ispDisplay || tr("光猫 / WAN") : "Internet (WAN)"),
+    title: cleanModemLabel || (dualNode ? snap.router.ispDisplay || tr("光猫 / WAN") : "Internet (WAN)"),
     ...(dualNode && (gwRouter?.wanGateway || snap.router.wanGateway)
       ? { subtitle: gwRouter?.wanGateway || snap.router.wanGateway }
       : {}),
@@ -372,7 +376,7 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
     id: "gateway",
     ...gwPos,
     title: dualNode && gwRouter
-      ? gwRouter.name || gwRouter.model
+      ? (gwRouter.model || gwRouter.name || tr("主路由")).replace(/\u00b7/g, " ").replace(/\s+/g, " ").trim()
       : snap.router.model
         ? snap.router.model.split(" ")[0]
         : tr("主路由"),
@@ -382,7 +386,7 @@ function buildOrientedGraph(input: BuildGraphInput, isVertical: boolean) {
     txMbps: totalUp,
     online: dualNode && gwRouter ? gwRouter.online : true,
     collapsibleKey: "gateway",
-    collapsedCount: onlineCount,
+    collapsedCount: wiredDirect.length + allWireless.length,
   };
   outNodes.push(isp, gw);
   pushEdge("e-isp-gw", isp, gw, isVertical ? 34 : 30, isVertical ? 34 : 46, totalDown, totalUp);

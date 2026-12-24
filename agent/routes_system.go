@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"homelab-agent/internal/httpx"
 	"homelab-agent/internal/ops"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -22,7 +24,14 @@ var (
 		return sysx.Command(ctx, name, args...).CombinedOutput()
 	}
 	systemRebootDelay = 2 * time.Second
-	systemRebootExec  = func(ctx context.Context) error {
+	canExecFNOSReboot = func() bool {
+		if _, err := exec.LookPath("systemctl"); err != nil {
+			return false
+		}
+		st, err := os.Stat("/run/systemd/system")
+		return err == nil && st.IsDir()
+	}
+	systemRebootExec = func(ctx context.Context) error {
 		if isFNOSPlatform(activeSite()) {
 			return sysx.Command(ctx, "systemctl", "reboot").Run()
 		}
@@ -146,6 +155,10 @@ func (h systemRoutes) handleFNOSServiceControl(w http.ResponseWriter, r *http.Re
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	out, err := systemExecCombined(ctx, "systemctl", action, svc.Unit)
+	if errors.Is(err, exec.ErrNotFound) {
+		writeUnsupportedPlatform(w, "当前容器运行环境不支持 systemd 主机服务控制")
+		return
+	}
 	svcs := readHostServices()
 	a.cache.mu.Lock()
 	a.cache.hostServices = svcs
@@ -350,6 +363,10 @@ func (h systemRoutes) handleSystemReboot(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	isFNOS := isFNOSPlatform(a.siteConfig())
+	if isFNOS && !canExecFNOSReboot() {
+		writeUnsupportedPlatform(w, "当前容器运行环境不支持直接重启宿主机")
+		return
+	}
 	confirmed := a.confirmed(r, "reboot", "router")
 	if isFNOS && !confirmed {
 		confirmed = a.confirmed(r, "reboot", "host")
@@ -378,7 +395,9 @@ func (h systemRoutes) handleSystemReboot(w http.ResponseWriter, r *http.Request)
 		}
 		ctx, cancel := context.WithTimeout(baseCtx, 8*time.Second)
 		defer cancel()
-		_ = execReboot(ctx)
+		if err := execReboot(ctx); err != nil {
+			log.Printf("system: reboot command failed: %v", err)
+		}
 	}()
 }
 

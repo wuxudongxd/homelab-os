@@ -497,6 +497,7 @@ export function UniFiShell({
             {MOBILE_DOCK_TABS.map((item) => {
               const Icon = item.icon;
               const on = activeDockId === item.id;
+              const dockLabel = item.id === "hardware" && isFnos ? tr("主机硬件") : item.label;
               const showBadge =
                 resolvedUnreadAlarms > 0 && (dockCollapsed ? on : item.id === "console");
               return (
@@ -514,8 +515,8 @@ export function UniFiShell({
                     onSelectModule(item.id);
                   }}
                   className={`u5-m-dock-btn ${on ? "on" : ""}`}
-                  aria-label={item.label}
-                  title={item.label}
+                  aria-label={dockLabel}
+                  title={dockLabel}
                   aria-current={on ? "page" : undefined}
                   aria-hidden={dockCollapsed && !on ? true : undefined}
                   tabIndex={dockCollapsed && !on ? -1 : 0}

@@ -207,7 +207,8 @@ function nextRateHistory(
 
 export function normalizeClients(
   base: NetworkSnapshot,
-  live: LiveTelemetryPayload
+  live: LiveTelemetryPayload,
+  isFnos = false,
 ): ClientDevice[] {
   const previousByMac = new Map(base.clients.map((client) => [client.mac, client]));
   const rawApNodes = Array.isArray(live.apNodes) ? live.apNodes : [];
@@ -301,7 +302,7 @@ export function normalizeClients(
       mac,
       ip,
       fixedIp: Boolean(c.fixedIp),
-      localDns: hostname && hostname !== ip ? `${hostname.toLowerCase()}.lan` : "--",
+      localDns: !isFnos && hostname && hostname !== ip ? `${hostname.toLowerCase()}.lan` : "",
       zone: band === "iot" || inferred.zone === "iot" ? "iot" : "internal",
       band,
       ssid: typeof c.ssid === "string" && c.ssid ? c.ssid : undefined,

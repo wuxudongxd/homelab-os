@@ -908,6 +908,11 @@ export const SERVER_EN: Record<string, string> = {
   "内罗毕": "Nairobi",
   "丹佛": "Denver",
   "赫尔辛基": "Helsinki",
+  "孟买": "Mumbai",
+  "纽伦堡": "Nuremberg",
+  "阿什本": "Ashburn",
   "自建 DERP #{0}": "Custom DERP #{0}",
   "远程 SSH": "Remote SSH",
+  "当前容器运行环境不支持 systemd 主机服务控制": "Systemd host service control is not supported in this container environment",
+  "当前容器运行环境不支持直接重启宿主机": "Direct host reboot is not supported in this container environment",
 };

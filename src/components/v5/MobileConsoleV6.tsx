@@ -10,6 +10,7 @@ import {
   IconContainer as Box,
   IconCpu as Cpu,
   IconHardDrive as HardDrive,
+  IconNetwork as Network,
   IconTimeMachine as TimeMachine,
   IconRadio as Radio,
   IconSearch as Search,
@@ -19,7 +20,8 @@ import {
 } from "./KubaiIcons";
 import type { NetworkSnapshot } from "../../types/network";
 import { shallowEqual, useCapabilities, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
-import { hasDevicePolicyRules, isFnosMode, resolveCapabilities } from "../../engine/capabilities.ts";
+import { hasDevicePolicyRules, isDualNodeMode, isFnosMode, resolveCapabilities } from "../../engine/capabilities.ts";
+import { isRouterOrApClient } from "../../lib/clientGuards.ts";
 import { useAuthSession } from "../../context/AuthContext";
 import { MobileGlassHeader } from "./UniFiPrimitives";
 
@@ -30,6 +32,8 @@ function isAbortError(err: unknown): boolean {
 const selectConsoleSlice = (s: TelemetryState) => ({
   platformMode: s.snap.platformMode,
   capabilities: s.snap.capabilities,
+  gatewayRouter: s.snap.gatewayRouter,
+  router: s.snap.router,
   ports: s.snap.ports,
   docker: s.snap.docker,
   tempC: s.snap.router.tempC,
@@ -37,12 +41,14 @@ const selectConsoleSlice = (s: TelemetryState) => ({
   clients: s.snap.clients,
   storage: s.snap.storage,
   apNodes: s.snap.apNodes,
+  specialNodes: s.snap.specialNodes,
   systemEvents: s.snap.systemEvents,
 });
 
 export type ConsoleDestination =
   | "speed"
   | "floorplan"
+  | "access"
   | "hardware"
   | "radio"
   | "policy-device"
@@ -142,6 +148,7 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
   const platformMode = snap ? snap.platformMode : storeSlice.platformMode;
   const caps = resolveCapabilities(snap ?? { capabilities: storeSlice.capabilities, platformMode });
   const fnos = isFnosMode(caps);
+  const dualNode = isDualNodeMode(caps);
   const ports = snap ? snap.ports : storeSlice.ports;
   const docker = snap ? snap.docker : storeSlice.docker;
   const tempC = snap ? snap.router.tempC : storeSlice.tempC;
@@ -150,6 +157,12 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
   const storage = snap ? snap.storage : storeSlice.storage;
   const apNodes = snap ? snap.apNodes : storeSlice.apNodes;
   const systemEvents = snap ? snap.systemEvents : storeSlice.systemEvents;
+  const infraSnap = snap ?? {
+    gatewayRouter: storeSlice.gatewayRouter,
+    router: storeSlice.router,
+    apNodes: storeSlice.apNodes,
+    specialNodes: storeSlice.specialNodes,
+  };
   const resolvedUnreadAlarms =
     unreadAlarms ??
     systemEvents.filter((e) => e.severity === "warning" || e.severity === "critical").length;
@@ -157,7 +170,17 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
   const upPorts = ports.filter((p) => p.status !== "down").length;
   const runningDocker = docker.filter((d) => d.status === "running").length;
   const tempStr = typeof tempC === "number" && tempC > 0 ? `${Math.round(tempC)}°C` : "";
-  const wirelessCount = clients.filter((c) => c.online && c.band !== "wired").length;
+  const wirelessCount = clients.filter(
+    (c) =>
+      c.online &&
+      !isRouterOrApClient(c, infraSnap) &&
+      (c.band === "5g" || c.band === "2.4g" || c.band === "iot"),
+  ).length;
+  const bandOrApLabel = dualNode
+    ? tr("{0} 频段", Math.max(apNodes.length, 2))
+    : apNodes.length > 0
+      ? tr("{0} 个 AP", apNodes.length)
+      : "";
   const storageUsedPct = (() => {
     const dataDrives = storage.filter((d) => !d.mountPoint || d.mountPoint !== "/");
     const total = dataDrives.reduce((s, d) => s + (d.totalGb || 0), 0);
@@ -182,7 +205,7 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
     {
       dest: "floorplan",
       title: tr("户型与信号"),
-      metric: apNodes.length > 0 ? tr("{0} 个 AP", apNodes.length) : "",
+      metric: bandOrApLabel,
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <Wifi size={18} strokeWidth={1.9} variant="line-duo" />,
     },
@@ -196,7 +219,7 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
     {
       dest: "radio",
       title: tr("无线与射频"),
-      metric: wirelessCount > 0 ? tr("{0} 终端", wirelessCount) : tr("{0} 个 AP", apNodes.length),
+      metric: wirelessCount > 0 ? tr("{0} 终端", wirelessCount) : bandOrApLabel,
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <Radio size={18} strokeWidth={1.9} variant="line-duo" />,
     },
@@ -228,6 +251,16 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
   }
 
   const serviceRows: ConsoleListRow[] = [
+    ...(caps.tailscale || caps.caddyRoutes
+      ? [
+          {
+            dest: "access" as const,
+            title: tr("网络与远程"),
+            tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
+            icon: <Network size={17} strokeWidth={1.85} variant="line-duo" />,
+          },
+        ]
+      : []),
     {
       dest: "timeline",
       title: tr("时光机"),

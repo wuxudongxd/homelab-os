@@ -65,8 +65,11 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, onOpenNet
   const caps = useMemo(() => resolveCapabilities(snap), [snap]);
   const fnos = isFnosMode(caps);
   const visibleNav = useMemo(
-    () => SETTINGS_NAV.filter((item) => isSettingSectionVisible(item.id, caps)),
-    [caps],
+    () =>
+      SETTINGS_NAV.filter((item) => isSettingSectionVisible(item.id, caps)).map((item) =>
+        item.id === "system" && fnos ? { ...item, label: tr("外观与系统") } : item,
+      ),
+    [caps, fnos],
   );
   const defaultSection: SettingKey = visibleNav[0]?.id ?? "system";
   const active: SettingKey =
@@ -260,6 +263,7 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, onOpenNet
         <SettingsMobileIndex
           title={fnos ? tr("系统设置") : tr("网关设置")}
           groups={mobileGroups}
+          items={visibleNav}
           onOpenSetting={onSelectSection}
         />
       )}

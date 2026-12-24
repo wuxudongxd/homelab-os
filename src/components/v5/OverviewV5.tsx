@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NetworkAccessInspectTarget, NetworkAccessPayload, NetworkSnapshot } from "../../types/network";
 import { fetchNetworkAccess } from "../../engine/api/phase2Api";
 import { resolveCapabilities } from "../../engine/capabilities";
+import { isRouterOrApClient } from "../../lib/clientGuards";
 import { activeAppsOf, createLiveBaseSnapshot, dataVolumes } from "../../engine/liveAdapter";
 import { fetchObservePings, type PingProbeItem } from "../../engine/policy6Api";
 import { pollVisible } from "../../engine/visiblePolling";
@@ -157,7 +158,11 @@ export function OverviewV5(props: OverviewV5Props) {
     return bytes > 0 && bytes < 1048576 ? "<1 MB" : fmtGb(bytes / 1073741824);
   }, [dayBytes]);
 
-  const onlineClients = useMemo(() => snap.clients.filter((c) => c.online), [snap.clients]);
+  const userClients = useMemo(
+    () => snap.clients.filter((c) => !isRouterOrApClient(c, snap)),
+    [snap],
+  );
+  const onlineClients = useMemo(() => userClients.filter((c) => c.online), [userClients]);
   const wifiClients = useMemo(() => onlineClients.filter((c) => c.band === "5g" || c.band === "2.4g" || c.band === "iot"), [onlineClients]);
   const upPorts = useMemo(() => snap.ports.filter((p) => p.status !== "down").length, [snap.ports]);
   const runningDocker = useMemo(() => snap.docker.filter((d) => d.status === "running").length, [snap.docker]);

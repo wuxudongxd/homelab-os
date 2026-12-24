@@ -105,7 +105,8 @@ export function EQ13ExplodedView({
   const gpuTemp = online ? sensorTemp(sensors, ["i915", "gpu"]) : undefined;
   const ramTemp = online ? sensorTemp(sensors, ["spd5118", "ram", "ddr"]) : undefined;
   const wifiTemp = online ? (sensorTemp(sensors, ["iwlwifi", "wifi", "ax201"]) ?? io?.wifiAdapter?.tempC) : undefined;
-  const raplW = online && typeof router.cpuPowerW === "number" ? `${router.cpuPowerW.toFixed(1)}W` : "—";
+  const powerW = online ? (router.cpuPowerW ?? router.powerWatts) : undefined;
+  const raplW = typeof powerW === "number" ? `${powerW.toFixed(1)}W` : null;
   const lan1 = findEQ13Port(ports, "LAN1");
   const lan2 = findEQ13Port(ports, "LAN2");
   const lan1Up = online && Boolean(lan1?.status.startsWith("up"));
@@ -259,7 +260,7 @@ export function EQ13ExplodedView({
           anchorY={eq13Pt(0.92, 0.36, Y_UNIBODY)[1]}
           align="right"
           title={tr("顶盖散热")}
-          value={`CPU ${fmtTemp(cpuTemp)} / RAPL ${raplW}`}
+          value={raplW ? `CPU ${fmtTemp(cpuTemp)} / ${raplW}` : `CPU ${fmtTemp(cpuTemp)}`}
           sub={`MSC 2.0 EC (${tr("暂无转速")})`}
           selected={selected === "unibody"}
         />
@@ -297,12 +298,14 @@ export function EQ13ExplodedInspector({
   const { nvme0, nvme1 } = findEQ13Drives(storage);
 
   if (layer === "unibody") {
+    const powerW = router.cpuPowerW ?? router.powerWatts;
     return (
       <div className="bk-inspector">
         <div className="bk-line">
           <strong>Beelink MSC 2.0 / EC</strong>
           <span>
-            {tr("CPU 封装")} {fmtTemp(cpuTemp)} / RAPL {typeof router.cpuPowerW === "number" ? `${router.cpuPowerW.toFixed(1)} W` : "—"}
+            {tr("CPU 封装")} {fmtTemp(cpuTemp)}
+            {typeof powerW === "number" ? ` / RAPL ${powerW.toFixed(1)} W` : ""}
           </span>
         </div>
         <div className="bk-detail">

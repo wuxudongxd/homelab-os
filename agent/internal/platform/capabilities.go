@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 
@@ -81,6 +82,9 @@ type CapabilitySignals struct {
 	FanAvailable        bool
 	HasRotationalDisk   bool
 	MihomoRuleProviders bool
+	CPUFreqWritable     bool
+	HasSambaStatus      bool
+	HasSystemdReboot    bool
 	HasTcpdump          bool
 	HasTraceroute       bool
 	HasAvahiBrowse      bool
@@ -217,16 +221,16 @@ func BuildCapabilities(rt Runtime, site *config.SiteConfig, sig CapabilitySignal
 		RadioPerClientRssi:  false,
 		WiFiWalkTest:        false,
 		FanControl:          sig.FanAvailable,
-		CPUFreqControl:      true,
+		CPUFreqControl:      sig.CPUFreqWritable,
 		HDIdle:              sig.HasRotationalDisk,
 		DiskWakeTrace:       sig.HasRotationalDisk,
 		SambaSharesRead:     true,
 		SambaSharesWrite:    false,
-		SambaSessions:       true,
+		SambaSessions:       sig.HasSambaStatus,
 		CrontabRead:         true,
 		CrontabWrite:        false,
 		SystemBackup:        true,
-		HostReboot:          true,
+		HostReboot:          sig.HasSystemdReboot,
 		PacketCapture:       sig.HasTcpdump,
 		Traceroute:          sig.HasTraceroute,
 		MDNS:                sig.HasAvahiBrowse,
@@ -241,9 +245,12 @@ func BuildCapabilities(rt Runtime, site *config.SiteConfig, sig CapabilitySignal
 // ProbeHostSignals inspects local diagnostic binary availability and site config paths once at startup.
 func ProbeHostSignals(site *config.SiteConfig) CapabilitySignals {
 	sig := CapabilitySignals{
-		HasTcpdump:     hasBinary("tcpdump"),
-		HasTraceroute:  hasBinary("traceroute"),
-		HasAvahiBrowse: hasBinary("avahi-browse"),
+		CPUFreqWritable:  fileWritable("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+		HasSambaStatus:   hasBinary("smbstatus"),
+		HasSystemdReboot: hasBinary("systemctl") && dirExists("/run/systemd/system"),
+		HasTcpdump:       hasBinary("tcpdump"),
+		HasTraceroute:    hasBinary("traceroute"),
+		HasAvahiBrowse:   hasBinary("avahi-browse"),
 	}
 	if site != nil {
 		sig.CaddyConfigured = strings.TrimSpace(site.CaddyfilePath) != ""
@@ -258,4 +265,18 @@ func ProbeHostSignals(site *config.SiteConfig) CapabilitySignals {
 func hasBinary(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
+}
+
+func dirExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+func fileWritable(path string) bool {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }

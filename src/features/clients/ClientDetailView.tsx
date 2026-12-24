@@ -9,6 +9,7 @@ import type {
 } from "../../engine/liveAdapter";
 import { resolveCapabilities } from "../../engine/capabilities";
 import { classifyAppCategory } from "../../engine/appCategory";
+import { isInfrastructureClient } from "../../lib/clientGuards";
 import { ClientPathStrip } from "../../components/v5/ClientPathStrip";
 import { ConnectionLogList } from "../../components/v5/ConnectionLogList";
 import { ToggleSwitch } from "../../components/ui/Primitives";
@@ -238,6 +239,7 @@ function ClientGovernanceSection({
 }) {
   const caps = resolveCapabilities(snap);
   const showStaticDhcpRow = caps.staticDhcpRead || caps.staticDhcpWrite;
+  const infraDevice = isInfrastructureClient(client, snap);
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
       <section className="u5-m-card u5-detail-card flex flex-col p-4 md:border md:border-[var(--u5-hairline)] md:shadow-none lg:col-span-7">
@@ -288,6 +290,7 @@ function ClientGovernanceSection({
             wired={client.band === "wired"}
             pauseEnabled={caps.devicePause}
             familyProtected={client.familyProtected}
+            infraDevice={infraDevice}
           />
         </div>
         {detailPolicySlot && <div className="flex flex-1 flex-col">{detailPolicySlot}</div>}
@@ -480,6 +483,7 @@ export function ClientDetailView({
             apNodes={snap.apNodes}
             tab={modalTab}
             flows={snap.flows}
+            showDnsStream={resolveCapabilities(snap).dnsQueryStream}
             windowKey={tpWindow}
             onWindowChange={onWindowChange}
             onOpenFlows={onOpenFlows}

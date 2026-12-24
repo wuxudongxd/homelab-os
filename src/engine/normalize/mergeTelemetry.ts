@@ -148,6 +148,7 @@ function normalizeGatewayRouter(raw: unknown): GatewayRouterTelemetry | undefine
     ...(typeof r.dmzEnabled === "boolean" ? { dmzEnabled: r.dmzEnabled } : {}),
     ...(typeof r.upnpEnabled === "boolean" ? { upnpEnabled: r.upnpEnabled } : {}),
     ...(typeof r.qosEnabled === "boolean" ? { qosEnabled: r.qosEnabled } : {}),
+    ...(typeof r.wanIsPrivate === "boolean" ? { wanIsPrivate: r.wanIsPrivate } : {}),
     ...(typeof r.ledOn === "boolean" ? { ledOn: r.ledOn } : {}),
     ...(typeof r.guestWifiEnabled === "boolean" ? { guestWifiEnabled: r.guestWifiEnabled } : {}),
     ...(cleanStr(r.guestWifiSsid) ? { guestWifiSsid: cleanStr(r.guestWifiSsid) } : {}),
@@ -292,7 +293,7 @@ export function mergeLiveTelemetry(
     sys.hardwareIo && typeof sys.hardwareIo === "object" && sys.hardwareIo.lanPorts && typeof sys.hardwareIo.lanPorts === "object"
       ? sys.hardwareIo.lanPorts
       : {};
-  const nextClients = normalizeClients(base, live);
+  const nextClients = normalizeClients(base, live, isFnos);
   const nextPorts = reuseArrayIfEqual(base.ports, normalizePorts(live, nextClients, lanPortsMap), (p) => p.id);
   const nextApNodes = reuseArrayIfEqual(base.apNodes, buildDynamicApNodes(live, nextClients, lanPortsMap), (n) => n.id);
 
@@ -672,7 +673,10 @@ export function mergeLiveTelemetry(
   const cleanTailscaleVersion =
     typeof tailscaleRaw?.version === "string" && tailscaleRaw.version
       ? `v${tailscaleRaw.version.replace(/^v/i, "").split("-")[0]}`
-      : "--";
+      : "";
+  const tailscaleExt = tailscaleRaw as
+    | (NonNullable<typeof tailscaleRaw> & { ipv6?: string; magicDnsSuffix?: string })
+    | undefined;
   const rawTailscalePeers = Array.isArray(tailscaleRaw?.peers)
     ? tailscaleRaw.peers
         .filter((p) => p && typeof p === "object" && typeof p.hostName === "string" && p.hostName.trim().length > 0)
@@ -684,6 +688,17 @@ export function mergeLiveTelemetry(
           ...(typeof p.active === "boolean" ? { active: p.active } : {}),
           direct: Boolean(p.direct),
           ...(cleanStr(p.relay) ? { relay: cleanStr(p.relay) } : {}),
+          ...(cleanStr(p.homeRelay) ? { homeRelay: cleanStr(p.homeRelay) } : {}),
+          ...(cleanStr(p.curAddr) ? { curAddr: cleanStr(p.curAddr) } : {}),
+          ...(p.linkType === "lan-direct" ||
+          p.linkType === "wan-direct" ||
+          p.linkType === "derp" ||
+          p.linkType === "offline"
+            ? { linkType: p.linkType }
+            : {}),
+          ...(typeof p.isDerpNode === "boolean" ? { isDerpNode: p.isDerpNode } : {}),
+          ...(finiteNum(p.rxBytes) !== undefined ? { rxBytes: finiteNum(p.rxBytes) } : {}),
+          ...(finiteNum(p.txBytes) !== undefined ? { txBytes: finiteNum(p.txBytes) } : {}),
           ...(cleanStr(p.lastSeen) ? { lastSeen: cleanStr(p.lastSeen) } : {}),
         }))
     : undefined;
@@ -693,6 +708,9 @@ export function mergeLiveTelemetry(
       online: Boolean(tailscaleRaw?.online),
       version: cleanTailscaleVersion,
       subnet: typeof tailscaleRaw?.subnet === "string" ? tailscaleRaw.subnet : "",
+      ...(cleanStr(tailscaleRaw?.ip) ? { ip: cleanStr(tailscaleRaw?.ip) } : {}),
+      ...(cleanStr(tailscaleExt?.ipv6) ? { ipv6: cleanStr(tailscaleExt?.ipv6) } : {}),
+      ...(cleanStr(tailscaleExt?.magicDnsSuffix) ? { magicDnsSuffix: cleanStr(tailscaleExt?.magicDnsSuffix) } : {}),
       ...(cleanStr(tailscaleRaw?.selfHostName) ? { selfHostName: cleanStr(tailscaleRaw?.selfHostName) } : {}),
       ...(cleanStr(tailscaleRaw?.selfRelay) ? { selfRelay: cleanStr(tailscaleRaw?.selfRelay) } : {}),
       peersOnline: finiteNum(tailscaleRaw?.peersOnline),

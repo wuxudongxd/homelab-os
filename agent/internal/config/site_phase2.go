@@ -45,27 +45,31 @@ type SpecialTopoNodeConfig struct {
 
 // GatewaySecurityConfig configures read-only gateway TLS, SSO, Split DNS, and alert thresholds.
 type GatewaySecurityConfig struct {
-	CaddyCertDir       string            `json:"caddyCertDir,omitempty"`
-	CaddyfilePath      string            `json:"caddyfilePath,omitempty"`
-	AutheliaContainer  string            `json:"autheliaContainer,omitempty"`
-	DNSContainer       string            `json:"dnsContainer,omitempty"`
-	SplitDNSDomain     string            `json:"splitDnsDomain,omitempty"`
-	SplitDNSTarget     string            `json:"splitDnsTarget,omitempty"`
-	PublicDNSProvider  string            `json:"publicDnsProvider,omitempty"`
-	PublicDNSDomain    string            `json:"publicDnsDomain,omitempty"`
-	PublicDNSTarget    string            `json:"publicDnsTarget,omitempty"`
-	RelayContainer     string            `json:"relayContainer,omitempty"`
-	DerpRegionNames    map[string]string `json:"derpRegionNames,omitempty"`
-	DerpPeerNames      []string          `json:"derpPeerNames,omitempty"`
-	SubnetRouting      bool              `json:"subnetRouting,omitempty"`
-	PublicExposedPorts int               `json:"publicExposedPorts,omitempty"`
-	TailnetLock        bool              `json:"tailnetLock,omitempty"`
-	GatewayModeLabel   string            `json:"gatewayModeLabel,omitempty"`
-	CronicleDataDir    string            `json:"cronicleDataDir,omitempty"`
-	HAWebURL           string            `json:"haWebUrl,omitempty"`
-	LowBatteryPct      int               `json:"lowBatteryPct,omitempty"` // default 20
-	DiskWarnPct        int               `json:"diskWarnPct,omitempty"`   // default 80
-	CertWarnDays       int               `json:"certWarnDays,omitempty"`  // default 21
+	CaddyCertDir           string            `json:"caddyCertDir,omitempty"`
+	CaddyfilePath          string            `json:"caddyfilePath,omitempty"`
+	AutheliaContainer      string            `json:"autheliaContainer,omitempty"`
+	AutheliaDBPath         string            `json:"autheliaDbPath,omitempty"`
+	DNSContainer           string            `json:"dnsContainer,omitempty"`
+	CorefilePath           string            `json:"corefilePath,omitempty"`
+	SplitDNSDomain         string            `json:"splitDnsDomain,omitempty"`
+	SplitDNSTarget         string            `json:"splitDnsTarget,omitempty"`
+	PublicDNSProvider      string            `json:"publicDnsProvider,omitempty"`
+	PublicDNSDomain        string            `json:"publicDnsDomain,omitempty"`
+	PublicDNSTarget        string            `json:"publicDnsTarget,omitempty"`
+	RelayContainer         string            `json:"relayContainer,omitempty"`
+	InboundRelayConfigPath string            `json:"inboundRelayConfigPath,omitempty"`
+	RouteLabels            map[string]string `json:"routeLabels,omitempty"`
+	DerpRegionNames        map[string]string `json:"derpRegionNames,omitempty"`
+	DerpPeerNames          []string          `json:"derpPeerNames,omitempty"`
+	SubnetRouting          bool              `json:"subnetRouting,omitempty"`
+	PublicExposedPorts     int               `json:"publicExposedPorts,omitempty"`
+	TailnetLock            bool              `json:"tailnetLock,omitempty"`
+	GatewayModeLabel       string            `json:"gatewayModeLabel,omitempty"`
+	CronicleDataDir        string            `json:"cronicleDataDir,omitempty"`
+	HAWebURL               string            `json:"haWebUrl,omitempty"`
+	LowBatteryPct          int               `json:"lowBatteryPct,omitempty"` // default 20
+	DiskWarnPct            int               `json:"diskWarnPct,omitempty"`   // default 80
+	CertWarnDays           int               `json:"certWarnDays,omitempty"`  // default 21
 }
 
 var validSpatialKinds = map[string]bool{
@@ -158,16 +162,34 @@ func (s *SiteConfig) normalizePhase2() {
 	gs.CaddyCertDir = strings.TrimSpace(gs.CaddyCertDir)
 	gs.CaddyfilePath = strings.TrimSpace(gs.CaddyfilePath)
 	gs.AutheliaContainer = strings.TrimSpace(gs.AutheliaContainer)
+	gs.AutheliaDBPath = strings.TrimSpace(gs.AutheliaDBPath)
 	gs.DNSContainer = strings.TrimSpace(gs.DNSContainer)
+	gs.CorefilePath = strings.TrimSpace(gs.CorefilePath)
 	gs.SplitDNSDomain = strings.TrimSpace(gs.SplitDNSDomain)
 	gs.SplitDNSTarget = strings.TrimSpace(gs.SplitDNSTarget)
 	gs.PublicDNSProvider = strings.TrimSpace(gs.PublicDNSProvider)
 	gs.PublicDNSDomain = strings.TrimSpace(gs.PublicDNSDomain)
 	gs.PublicDNSTarget = strings.TrimSpace(gs.PublicDNSTarget)
 	gs.RelayContainer = strings.TrimSpace(gs.RelayContainer)
+	gs.InboundRelayConfigPath = strings.TrimSpace(gs.InboundRelayConfigPath)
 	gs.GatewayModeLabel = strings.TrimSpace(gs.GatewayModeLabel)
 	gs.CronicleDataDir = strings.TrimSpace(gs.CronicleDataDir)
 	gs.HAWebURL = sanitizeWebURL(gs.HAWebURL)
+	if len(gs.RouteLabels) > 0 {
+		cleaned := make(map[string]string, len(gs.RouteLabels))
+		for k, v := range gs.RouteLabels {
+			kk := strings.ToLower(strings.TrimSpace(k))
+			vv := strings.TrimSpace(v)
+			if kk != "" && vv != "" {
+				cleaned[kk] = vv
+			}
+		}
+		if len(cleaned) > 0 {
+			gs.RouteLabels = cleaned
+		} else {
+			gs.RouteLabels = nil
+		}
+	}
 	if gs.PublicExposedPorts < 0 {
 		gs.PublicExposedPorts = 0
 	}

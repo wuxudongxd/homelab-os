@@ -152,7 +152,12 @@ export function GatewayRouterCard({
           aria-label={tr("以太网端口")}
         >
           {ports.map((p) => {
-            const clickable = p.role === "lan" && p.linkUp && Boolean(onSelectUplinkPort);
+            const hasNamedHostLan = ports.some((port) => port.role === "lan" && port.linkUp && Boolean(port.peerName));
+            const isHostUplink =
+              p.role === "lan" &&
+              p.linkUp &&
+              (hasNamedHostLan ? Boolean(p.peerName) : p.maxSpeedMbps >= 2500);
+            const clickable = isHostUplink && Boolean(onSelectUplinkPort);
             const inner = (
               <>
                 <span className="u5-mono text-[length:var(--u5-fs-xs)] font-semibold text-[var(--u5-ink)]">

@@ -48,6 +48,9 @@ func readSystemdHostServices(svcs []config.SystemdServiceCfg) []HostServiceTelem
 	if len(units) == 0 {
 		return []HostServiceTelemetry{}
 	}
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		return []HostServiceTelemetry{}
+	}
 	args := append([]string{"show", "--property=Id,ActiveState,UnitFileState", "--"}, units...)
 	raw, err := cmdOutputTimeout(3*time.Second, "systemctl", args...)
 	type unitState struct {

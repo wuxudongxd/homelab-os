@@ -8,6 +8,7 @@ import {
   IconGrid,
   IconLock,
   IconNetwork,
+  IconServer,
   IconShieldCheck,
 } from "../../components/v5/KubaiIcons";
 import type { NetworkAccessPayload, NetworkSnapshot } from "../../types/network";
@@ -17,21 +18,25 @@ import {
   inferPeerGlyphKind,
   inferRouterGlyphKind,
   inferSpecialGlyphKind,
+  isDirectPeerLink,
   isEdgeActiveForSpotlight,
   isNodeActiveForSpotlight,
   minCertDaysLeft,
   peerLinkLabel,
   pickBestDerp,
+  resolvePeerLinkType,
   sanitizeCanvasLabel,
   shortIpSuffix,
   summarizeRouterBandCounts,
   type NetworkAccessNodeId,
   type NetworkAccessSpotlight,
+  type ResolvedPeerLinkType,
 } from "./networkAccessModel";
 
 interface NetworkAccessSvgCanvasProps {
   snap: NetworkSnapshot;
   access: NetworkAccessPayload;
+  loaded: boolean;
   spotlight: NetworkAccessSpotlight;
   selectedNode: NetworkAccessNodeId;
   onSelectNode: (nodeId: NetworkAccessNodeId) => void;
@@ -175,6 +180,9 @@ interface EdgesProps {
   spotlight: NetworkAccessSpotlight;
   hasSpecial: boolean;
   hasSecondPeer: boolean;
+  peer0Link: ResolvedPeerLinkType;
+  peer1Link: ResolvedPeerLinkType;
+  hasActiveDerpRelay: boolean;
   hostIpSuffix: string;
   tailnetSuffix: string;
 }
@@ -183,6 +191,9 @@ function NetworkAccessEdges({
   spotlight,
   hasSpecial,
   hasSecondPeer,
+  peer0Link,
+  peer1Link,
+  hasActiveDerpRelay,
   hostIpSuffix,
   tailnetSuffix,
 }: EdgesProps) {
@@ -192,22 +203,50 @@ function NetworkAccessEdges({
   const appOn = isEdgeActiveForSpotlight(["lan", "tailscale"], spotlight);
 
   const lanPath = "M 390 198 C 452 198, 456 368, 536 368";
-  const tsDerpPath = "M 390 504 L 536 504";
+  const tsDerpPath = "M 390 516 L 536 516";
   const tsUpPath = "M 602 466 L 602 408";
-  const outPath = "M 390 176 C 454 176, 468 250, 536 250";
+  // Outbound paths run strictly OUTBOUND: Mihomo -> Main Router -> Modem
+  const outMihomoPath = "M 536 250 C 468 250, 454 176, 390 176";
+  const outModemPath = "M 220 164 C 198 164, 198 104, 176 104";
+
+  // Direct P2P curves cleanly bypass DERP (peer-0 above DERP, peer-1 below DERP, zero crossings!)
+  const peer0DirectPath = "M 176 426 L 436 426 C 482 426, 488 486, 536 486";
+  const peer1DirectPath = "M 176 554 C 202 554, 210 578, 256 578 L 444 578 C 488 578, 494 532, 536 532";
+  const peer0DerpPath = "M 176 434 C 198 434, 198 504, 220 504";
+  const peer1DerpPath = "M 176 534 C 198 534, 198 526, 220 526";
+
+  const peer0Direct = isDirectPeerLink(peer0Link);
+  const peer1Direct = hasSecondPeer && isDirectPeerLink(peer1Link);
+  const peer0EdgeCls =
+    peer0Link === "offline"
+      ? "na-edge na-edge-offline"
+      : peer0Direct
+        ? "na-edge na-edge-p2p"
+        : "na-edge na-edge-ts";
+  const peer1EdgeCls =
+    peer1Link === "offline"
+      ? "na-edge na-edge-offline"
+      : peer1Direct
+        ? "na-edge na-edge-p2p"
+        : "na-edge na-edge-ts";
 
   return (
     <g aria-hidden="true">
-      {/* Optical Modem -> Main Router */}
+      {/* Optical Modem <-> Main Router */}
       <path
-        d="M 176 104 C 198 104, 198 164, 220 164"
-        className={`na-edge na-edge-muted ${isEdgeActiveForSpotlight(["lan", "outbound"], spotlight) ? "" : "is-dim"}`}
+        d={outModemPath}
+        className={`na-edge ${spotlight === "outbound" ? "na-edge-out" : "na-edge-muted"} ${isEdgeActiveForSpotlight(["lan", "outbound"], spotlight) ? "" : "is-dim"}`}
       />
+      {spotlight === "outbound" && (
+        <path d={outModemPath} className="na-edge-flow na-edge-out" />
+      )}
+
       {/* Home LAN Clients -> Main Router */}
       <path
         d="M 176 248 C 198 248, 198 182, 220 182"
         className={`na-edge na-edge-lan ${lanOn ? "" : "is-dim"}`}
       />
+
       {/* Main Router -> Independent Auxiliary Node (strictly above EQ13) */}
       {hasSpecial && (
         <path
@@ -215,14 +254,16 @@ function NetworkAccessEdges({
           className={`na-edge na-edge-muted ${lanOn ? "" : "is-dim"}`}
         />
       )}
-      {/* Main Router <-> Mihomo Outbound Proxy */}
+
+      {/* EQ13 Mihomo -> Main Router (outbound direction!) */}
       <path
-        d={outPath}
+        d={outMihomoPath}
         className={`na-edge na-edge-out na-edge-dashed ${outOn ? "" : "is-dim"}`}
       />
       {spotlight === "outbound" && (
-        <path d={outPath} className="na-edge-flow na-edge-out" />
+        <path d={outMihomoPath} className="na-edge-flow na-edge-out" />
       )}
+
       {/* Main Router -> Caddy LAN HTTPS */}
       <path
         d={lanPath}
@@ -239,30 +280,48 @@ function NetworkAccessEdges({
         </text>
       </g>
 
-      {/* Remote Tailscale Peers -> DERP */}
+      {/* Remote Peer 0: Direct P2P bypasses DERP; DERP routes into DERP; Offline is muted dashed */}
       <path
-        d="M 176 434 C 198 434, 198 492, 220 492"
-        className={`na-edge na-edge-ts ${tsOn ? "" : "is-dim"}`}
+        d={peer0Direct ? peer0DirectPath : peer0DerpPath}
+        className={`${peer0EdgeCls} ${tsOn ? "" : "is-dim"}`}
       />
-      {hasSecondPeer && (
-        <path
-          d="M 176 534 C 198 534, 198 516, 220 516"
-          className={`na-edge na-edge-ts ${tsOn ? "" : "is-dim"}`}
-        />
+      {spotlight === "tailscale" && peer0Direct && (
+        <path d={peer0DirectPath} className="na-edge-flow na-edge-p2p" />
+      )}
+      {peer0Direct && (
+        <g className={tsOn ? "" : "na-pill-dim"}>
+          <rect x={256} y={415} width={96} height={22} rx={11} className="na-pill-rect" />
+          <text x={304} y={430} textAnchor="middle" className="na-pill-text">
+            {peer0Link === "lan-direct" ? tr("LAN 直连") : tr("P2P 直连")}
+          </text>
+        </g>
       )}
 
-      {/* DERP -> nas-gateway */}
+      {/* Remote Peer 1 */}
+      {hasSecondPeer && (
+        <>
+          <path
+            d={peer1Direct ? peer1DirectPath : peer1DerpPath}
+            className={`${peer1EdgeCls} ${tsOn ? "" : "is-dim"}`}
+          />
+          {spotlight === "tailscale" && peer1Direct && (
+            <path d={peer1DirectPath} className="na-edge-flow na-edge-p2p" />
+          )}
+        </>
+      )}
+
+      {/* DERP -> nas-gateway (active solid ONLY when relaying, else standby dashed) */}
       <path
         d={tsDerpPath}
-        className={`na-edge na-edge-ts ${tsOn ? "" : "is-dim"}`}
+        className={`na-edge ${hasActiveDerpRelay ? "na-edge-ts" : "na-edge-standby"} ${tsOn ? "" : "is-dim"}`}
       />
-      {spotlight === "tailscale" && (
+      {spotlight === "tailscale" && hasActiveDerpRelay && (
         <path d={tsDerpPath} className="na-edge-flow na-edge-ts" />
       )}
-      {/* Inline Split DNS pill above DERP -> nas-gateway wire */}
+      {/* Inline Split DNS pill cleanly below DERP -> nas-gateway wire */}
       <g className={tsOn ? "" : "na-pill-dim"}>
-        <rect x={396} y={474} width={112} height={22} rx={11} className="na-pill-rect" />
-        <text x={452} y={489} textAnchor="middle" className="na-pill-text">
+        <rect x={396} y={524} width={112} height={22} rx={11} className="na-pill-rect" />
+        <text x={452} y={539} textAnchor="middle" className="na-pill-text">
           {`Split DNS → ${tailnetSuffix}`}
         </text>
       </g>
@@ -294,6 +353,7 @@ function NetworkAccessEdges({
 export function NetworkAccessSvgCanvas({
   snap,
   access,
+  loaded,
   spotlight,
   selectedNode,
   onSelectNode,
@@ -302,6 +362,10 @@ export function NetworkAccessSvgCanvas({
   const peer0 = peers[0];
   const peer1 = peers[1];
   const extraPeersCount = Math.max(0, peers.length - 2);
+  const peer0Link = resolvePeerLinkType(peer0);
+  const peer1Link = resolvePeerLinkType(peer1);
+  const hasActiveDerpRelay =
+    access.tailscale.relayPeers > 0 || peers.some((p) => resolvePeerLinkType(p) === "derp");
 
   const special = snap.specialNodes?.[0];
   const extraSpecialCount = Math.max(0, (snap.specialNodes?.length ?? 0) - 1);
@@ -324,8 +388,9 @@ export function NetworkAccessSvgCanvas({
   const derpSub = (() => {
     const idPart = isValidNum(bestDerp.id) ? `#${bestDerp.id}` : "";
     const msPart = isValidNum(bestDerp.latencyMs) ? `${Math.round(bestDerp.latencyMs)} ms` : "";
-    if (idPart && msPart) return `${idPart}  ${msPart}`;
-    return msPart || idPart || tr("中继探测");
+    const statePart = !hasActiveDerpRelay && access.netcheck.available ? tr("备用") : "";
+    const joined = [idPart, msPart, statePart].filter(Boolean).join("  ");
+    return joined || tr("中继探测");
   })();
 
   const specialSub = special
@@ -333,6 +398,12 @@ export function NetworkAccessSvgCanvas({
       ? `${special.ip}  ${Math.round(special.latencyMs)} ms`
       : special.ip
     : "";
+
+  const mihomoSub = !snap.mihomo.online
+    ? tr("未运行")
+    : isValidNum(snap.mihomo.activeConnections)
+      ? tr("{0} 活跃连接", snap.mihomo.activeConnections)
+      : tr("运行中");
 
   return (
     <svg
@@ -345,25 +416,27 @@ export function NetworkAccessSvgCanvas({
       <text x={20} y={54} className="na-svg-section">{tr("入网与家庭内网")}</text>
       <text x={220} y={118} className="na-svg-section">{tr("家庭边界路由")}</text>
       <text x={20} y={386} className="na-svg-section">{tr("异地远程终端")}</text>
-      <text x={220} y={444} className="na-svg-section">{tr("DERP 中继节点")}</text>
+      <text x={220} y={462} className="na-svg-section">{tr("DERP 中继节点")}</text>
 
       {/* Right Host Enclosure (STRICT Network-Layer Purity: Host Name + LAN IP ONLY) */}
       <rect x={514} y={162} width={346} height={418} rx={14} className="na-svg-enclosure" />
-      <foreignObject x={528} y={171} width={26} height={26}>
-        <div className="na-node-glyph-slot">
-          <HardwareGlyph kind="homelab-eq13" size="xs" />
+      <foreignObject x={528} y={172} width={24} height={24}>
+        <div className="na-enclosure-icon">
+          <IconServer size={14} />
         </div>
       </foreignObject>
-      <text x={560} y={189} className="na-svg-enclosure-title">
+      <text x={558} y={189} className="na-svg-enclosure-title">
         {fitSvgText(hostName, 24)}
       </text>
       <text x={846} y={189} textAnchor="end" className="na-svg-enclosure-ip">
         {hostIp}
       </text>
       <text x={687} y={568} textAnchor="middle" className="na-svg-enclosure-foot">
-        {access.architecture.subnetRouting
-          ? tr("子网路由已开启")
-          : tr("仅网关模式 (无子网路由回流)")}
+        {!loaded
+          ? "—"
+          : access.architecture.subnetRouting
+            ? tr("子网路由已开启")
+            : tr("仅网关模式 (无子网路由回流)")}
       </text>
 
       {/* Planar Zero-Crossing Edges */}
@@ -371,6 +444,9 @@ export function NetworkAccessSvgCanvas({
         spotlight={spotlight}
         hasSpecial={Boolean(special)}
         hasSecondPeer={Boolean(peer1)}
+        peer0Link={peer0Link}
+        peer1Link={peer1Link}
+        hasActiveDerpRelay={hasActiveDerpRelay}
         hostIpSuffix={shortIpSuffix(snap.router.hostIp)}
         tailnetSuffix={shortIpSuffix(access.tailscale.ip)}
       />
@@ -447,11 +523,7 @@ export function NetworkAccessSvgCanvas({
         w={132}
         h={76}
         title={tr("NAS 代理出站")}
-        subtitle={
-          snap.mihomo.online
-            ? tr("{0} 活跃连接", snap.mihomo.activeConnections ?? 0)
-            : tr("未运行")
-        }
+        subtitle={mihomoSub}
         icon={<IconGlobe size={15} />}
         iconTone="warn"
         onlineDot={snap.mihomo.online ? "ok" : "off"}
@@ -468,10 +540,10 @@ export function NetworkAccessSvgCanvas({
         w={132}
         h={80}
         title={tr("网关反代 (:443)")}
-        subtitle={certDays !== null ? tr("证书余 {0} 天", certDays) : tr("TLS 与认证")}
+        subtitle={!loaded ? "—" : certDays !== null ? tr("证书余 {0} 天", certDays) : tr("TLS 与认证")}
         icon={<IconShieldCheck size={15} />}
         iconTone="ok"
-        onlineDot={access.caddy.running ? "ok" : access.caddy.configured ? "warn" : "off"}
+        onlineDot={!loaded ? undefined : access.caddy.running ? "ok" : access.caddy.configured ? "warn" : "off"}
         selected={selectedNode === "eq13-caddy"}
         dim={!isNodeActiveForSpotlight("eq13-caddy", spotlight)}
         onSelect={onSelectNode}
@@ -482,8 +554,8 @@ export function NetworkAccessSvgCanvas({
         y={328}
         w={132}
         h={80}
-        title={tr("{0} 个网页服务", totalRoutes)}
-        subtitle={wildcardDomain ? `*.${wildcardDomain}` : tr("反代目录")}
+        title={!loaded ? tr("反代目录") : tr("{0} 个网页服务", totalRoutes)}
+        subtitle={wildcardDomain ? `*.${wildcardDomain}` : "—"}
         icon={<IconGrid size={15} />}
         iconTone="default"
         selected={selectedNode === "eq13-apps"}
@@ -514,14 +586,16 @@ export function NetworkAccessSvgCanvas({
         w={132}
         h={76}
         title={
-          access.tailscale.serves.length > 0
+          loaded && access.tailscale.serves.length > 0
             ? tr("Serve 隧道 ({0})", access.tailscale.serves.length)
             : tr("Serve 隧道")
         }
         subtitle={
-          firstServe
-            ? `${firstServe.proto.toUpperCase()} :${firstServe.listenPort}`
-            : tr("无暴露隧道")
+          !loaded
+            ? "—"
+            : firstServe
+              ? `${firstServe.proto.toUpperCase()} :${firstServe.listenPort}`
+              : tr("无暴露隧道")
         }
         icon={<IconLock size={15} />}
         iconTone="blue"
@@ -534,14 +608,14 @@ export function NetworkAccessSvgCanvas({
       <SvgNodeCard
         id="derp"
         x={220}
-        y={458}
+        y={472}
         w={170}
-        h={92}
+        h={82}
         title={sanitizeCanvasLabel(bestDerp.name)}
-        subtitle={derpSub}
+        subtitle={loaded ? derpSub : "—"}
         icon={<IconCloud size={15} />}
         iconTone="blue"
-        onlineDot={access.netcheck.available ? "ok" : "off"}
+        onlineDot={!loaded ? undefined : access.netcheck.available ? "ok" : "off"}
         selected={selectedNode === "derp"}
         dim={!isNodeActiveForSpotlight("derp", spotlight)}
         onSelect={onSelectNode}
@@ -579,7 +653,7 @@ export function NetworkAccessSvgCanvas({
         />
       )}
       {extraPeersCount > 0 && (
-        <text x={98} y={588} textAnchor="middle" className="na-svg-enclosure-foot">
+        <text x={98} y={596} textAnchor="middle" className="na-svg-enclosure-foot">
           {tr("另有 {0} 台远程设备", extraPeersCount)}
         </text>
       )}

@@ -230,6 +230,9 @@ func appendContainerCertCronAlerts(items *[]AttentionItem, in alertsInput) {
 
 	certWarnDays := in.Site.EffectiveCertWarnDays()
 	for _, cert := range in.Certs {
+		if cert.Orphaned {
+			continue
+		}
 		if cert.Status != "expired" && cert.Status != "warn" && cert.DaysLeft >= certWarnDays {
 			continue
 		}
@@ -244,12 +247,13 @@ func appendContainerCertCronAlerts(items *[]AttentionItem, in alertsInput) {
 			}
 		}
 		*items = append(*items, AttentionItem{
-			ID:        "cert:" + strings.ToLower(cert.Domain),
-			Category:  "cert",
-			Severity:  sev,
-			Title:     title,
-			Detail:    detail,
-			TargetTab: "policy",
+			ID:           "cert:" + strings.ToLower(cert.Domain),
+			Category:     "cert",
+			Severity:     sev,
+			Title:        title,
+			Detail:       detail,
+			TargetTab:    "topology",
+			TargetSubTab: "access",
 		})
 	}
 

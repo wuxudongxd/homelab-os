@@ -115,7 +115,9 @@ function ProxyOverviewRail({
   onChangeMode: (mode: MihomoMode) => Promise<void>;
   onRunDelayTest: () => Promise<void>;
 }) {
-  const dualNode = isDualNodeMode(resolveCapabilities(snap));
+  const caps = resolveCapabilities(snap);
+  const dualNode = isDualNodeMode(caps);
+  const showRuleProviders = caps.mihomoRuleProviders || snap.ruleProviders.length > 0;
   const nasProxyTip = dualNode
     ? tr("仅统计经 NAS Mihomo 转发的流量，含指向该代理的局域网终端，不含终端本机独立代理")
     : undefined;
@@ -164,7 +166,9 @@ function ProxyOverviewRail({
               onClick={() => onSubTabChange("policy")}
               className="u5-mono font-medium text-[var(--u5-ink)] hover:text-[var(--u5-blue)]"
             >
-              {tr("{0} 组 / {1} 条", snap.proxyGroups.length, totalRules.toLocaleString())}
+              {showRuleProviders || totalRules > 0
+                ? tr("{0} 组 / {1} 条", snap.proxyGroups.length, totalRules.toLocaleString())
+                : tr("{0} 组", snap.proxyGroups.length)}
             </button>
           </div>
         </div>

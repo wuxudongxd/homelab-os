@@ -77,24 +77,24 @@ func buildAgentCapabilities(a *Agent) platform.PlatformCapabilities {
 	return platform.BuildCapabilities(rt, site, sig)
 }
 
-func applyFNOSGatewaySystem(sys *SystemTelemetry, gwRouter *model.GatewayRouterTelemetry) {
-	if gwRouter == nil {
+func applyFNOSGatewaySystem(sys *SystemTelemetry, gw *model.GatewayRouterTelemetry) {
+	if gw == nil {
 		return
 	}
-	if sys.WanIP == "" && gwRouter.WANIP != "" {
-		sys.WanIP = gwRouter.WANIP
+	if sys.WanIP == "" && gw.WANIP != "" {
+		sys.WanIP = gw.WANIP
 	}
-	if gwRouter.WANProto != "" {
-		sys.WanProto = gwRouter.WANProto
+	if gw.WANProto != "" {
+		sys.WanProto = gw.WANProto
 	}
-	if gwRouter.WANGateway != "" {
-		sys.WanGateway = gwRouter.WANGateway
+	if gw.WANGateway != "" {
+		sys.WanGateway = gw.WANGateway
 	}
-	if gwRouter.WANDownMbps != nil {
-		sys.WanDownMbps = gwRouter.WANDownMbps
+	if gw.WANDownMbps != nil {
+		sys.WanDownMbps = gw.WANDownMbps
 	}
-	if gwRouter.WANUpMbps != nil {
-		sys.WanUpMbps = gwRouter.WANUpMbps
+	if gw.WANUpMbps != nil {
+		sys.WanUpMbps = gw.WANUpMbps
 	}
 }
 
@@ -298,6 +298,7 @@ func (a *Agent) publishTelemetryLocked() {
 	a.wireless.mu.Unlock()
 	now := time.Now()
 	if a.sub.hwHistory != nil {
+		a.sub.hwHistory.BindDataDir(a.life.cfg.DataDir)
 		a.sub.hwHistory.Record(now, sys, disks, ioRates)
 	}
 	caps := buildAgentCapabilities(a)
@@ -694,6 +695,7 @@ func buildAPNodesTelemetry(site *config.SiteConfig, clients []ClientTelemetry, p
 			portSpeedByID[strings.ToLower(strings.TrimSpace(p.ID))] = *p.SpeedMbps
 		}
 	}
+	apMACs, apIPs := apNodeExcludedSets(site, clients)
 	out := make([]APNodeTelemetry, 0, len(site.APNodes))
 	for _, cfgAP := range site.APNodes {
 		id := strings.TrimSpace(cfgAP.ID)
@@ -741,10 +743,12 @@ func buildAPNodesTelemetry(site *config.SiteConfig, clients []ClientTelemetry, p
 		}
 		var c5, c24, cIot, cWired int
 		for _, c := range clients {
-			if !c.Online || c.UplinkNode != id || site.IsInfraMAC(c.MAC) {
+			band := strings.ToLower(strings.TrimSpace(c.Band))
+			if !c.Online || c.UplinkNode != id || band == "router-ap" || band == "mesh-ap" ||
+				apMACs[strings.ToUpper(strings.TrimSpace(c.MAC))] || apIPs[strings.TrimSpace(c.IP)] {
 				continue
 			}
-			switch strings.ToLower(strings.TrimSpace(c.Band)) {
+			switch band {
 			case "5g":
 				c5++
 			case "2.4g":

@@ -10,6 +10,7 @@ import {
 } from "../v5/KubaiIcons";
 import type { ApRadioNode, ClientDevice, NetworkSnapshot, SpecialNodeTelemetry } from "../../types/network";
 import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities";
+import { isRouterOrApClient } from "../../lib/clientGuards.ts";
 import { formatClientRate } from "../../engine/formatters";
 import { wifiSignalTextClass } from "../../lib/signalTone";
 import { IspCarrierLogo } from "../IspCarrierLogo";
@@ -439,6 +440,106 @@ function MobileSpecialNodeCard({ node }: { node: SpecialNodeTelemetry }) {
   );
 }
 
+function sanitizeTopoLabel(raw?: string | null): string {
+  return raw ? raw.replace(/\u00b7/g, " ").replace(/\s+/g, " ").trim() : "";
+}
+
+function MobileWanModemCard({
+  snap,
+  dualNode,
+  cleanModemLabel,
+}: {
+  snap: NetworkSnapshot;
+  dualNode: boolean;
+  cleanModemLabel: string;
+}) {
+  return (
+    <div className="u5-m-card flex min-h-[54px] items-center justify-between gap-3 px-3.5 py-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        {dualNode || snap.router.modemLabel || !snap.router.ispCarrierId || snap.router.ispCarrierId === "other" ? (
+          <HardwareGlyph kind="modem-ont" size="sm" />
+        ) : (
+          <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={26} />
+        )}
+        <div className="min-w-0">
+          <div className="truncate text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+            {cleanModemLabel || snap.router.ispDisplay || snap.router.ispName || tr("WAN 互联网")}
+          </div>
+          <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+            {snap.router.wanIp || (snap.wanOnline ? tr("WAN1 在线") : tr("WAN 未连接"))}
+          </div>
+        </div>
+      </div>
+      <div className="u5-mono flex shrink-0 items-center gap-1.5 text-[length:var(--u5-fs-sm)]">
+        <span
+          className={`h-2 w-2 rounded-full ${
+            snap.wanOnline ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-bad)]"
+          }`}
+        />
+        <span className={snap.wanOnline ? "font-medium text-[var(--u5-ok)]" : "font-medium text-[var(--u5-bad)]"}>
+          {snap.wanOnline ? tr("在线") : tr("离线")}
+        </span>
+        {typeof snap.router.wan1LatencyMs === "number" && snap.router.wan1LatencyMs > 0 && (
+          <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+            {Math.round(snap.router.wan1LatencyMs)} ms
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MobileGatewayNodeCard({
+  snap,
+  dualNode,
+  chassisProfile,
+  gwTitle,
+  gwIp,
+  visibleClientCount,
+  upPortCount,
+  totalPortCount,
+  wanUp,
+  wanDown,
+}: {
+  snap: NetworkSnapshot;
+  dualNode: boolean;
+  chassisProfile: ReturnType<typeof resolveCapabilities>["chassisProfile"];
+  gwTitle: string;
+  gwIp?: string;
+  visibleClientCount: number;
+  upPortCount: number;
+  totalPortCount: number;
+  wanUp?: number;
+  wanDown?: number;
+}) {
+  return (
+    <div className="u5-m-card flex min-h-[72px] items-center gap-3 px-3.5 py-3">
+      <div className="shrink-0">
+        <HardwareGlyph
+          kind={dualNode ? "router-be3600" : "gateway"}
+          ports={dualNode ? undefined : snap.ports}
+          chassisProfile={chassisProfile}
+          size="md"
+        />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+          {gwTitle}
+        </div>
+        <div className="u5-mono truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+          {dualNode && gwIp
+            ? `${gwIp} / ${tr("{0} 台在线", visibleClientCount)}`
+            : tr("{0} 台在线 / {1}/{2} 网口", visibleClientCount, upPortCount, totalPortCount)}
+        </div>
+      </div>
+      <div className="u5-mono flex shrink-0 flex-col items-end gap-0.5 text-right text-[length:var(--u5-fs-sm)] font-semibold leading-tight">
+        <span className="text-[var(--rate-up)]">↑ {formatClientRate(wanUp)}</span>
+        <span className="text-[var(--rate-down)]">↓ {formatClientRate(wanDown)}</span>
+      </div>
+    </div>
+  );
+}
+
 export function MobileTopologyTree({
   snap,
   groupBy = "type",
@@ -466,8 +567,8 @@ export function MobileTopologyTree({
         uplinkFilter,
         bandFilter,
         query,
-      }),
-    [snap.clients, showOnline, showOffline, onlyActiveRate, uplinkFilter, bandFilter, query],
+      }).filter((c) => !isRouterOrApClient(c, snap)),
+    [snap, showOnline, showOffline, onlyActiveRate, uplinkFilter, bandFilter, query],
   );
 
   const specialNodes = useMemo(() => snap.specialNodes ?? [], [snap.specialNodes]);
@@ -572,11 +673,16 @@ export function MobileTopologyTree({
     ? gwPorts.filter((p) => p.linkUp).length
     : snap.ports.filter((p) => p.status !== "down").length;
   const totalPortCount = gwPorts ? gwPorts.length : snap.ports.length;
+  const cleanModemLabel = sanitizeTopoLabel(snap.router.modemLabel);
   const gwTitle = dualNode && gwRouter
-    ? gwRouter.name || gwRouter.model
+    ? sanitizeTopoLabel(gwRouter.model || gwRouter.name) || tr("主路由")
     : snap.router.model
       ? snap.router.model.split(" ")[0]
       : tr("主路由");
+  const visibleClientCount =
+    wiredDirect.length +
+    directBuckets.reduce((sum, b) => sum + b.clients.length, 0) +
+    apBranches.reduce((sum, ap) => sum + ap.clients.length, 0);
   const wanUp = gwRouter?.wanUpMbps ?? snap.router.wan1UpMbps;
   const wanDown = gwRouter?.wanDownMbps ?? snap.router.wan1DownMbps;
 
@@ -588,67 +694,24 @@ export function MobileTopologyTree({
         className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-[var(--u5-m-bg)] px-4 pt-1 pb-6"
       >
         {/* Top WAN / Optical Modem Node */}
-        <div className="u5-m-card flex min-h-[54px] items-center justify-between gap-3 px-3.5 py-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            {dualNode || snap.router.modemLabel || !snap.router.ispCarrierId || snap.router.ispCarrierId === "other" ? (
-              <HardwareGlyph kind="modem-ont" size="sm" />
-            ) : (
-              <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={26} />
-            )}
-            <div className="min-w-0">
-              <div className="truncate text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-                {snap.router.modemLabel || snap.router.ispDisplay || snap.router.ispName || tr("WAN 互联网")}
-              </div>
-              <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                {snap.router.wanIp || (snap.wanOnline ? tr("WAN1 在线") : tr("WAN 未连接"))}
-              </div>
-            </div>
-          </div>
-          <div className="u5-mono flex shrink-0 items-center gap-1.5 text-[length:var(--u5-fs-sm)]">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                snap.wanOnline ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-bad)]"
-              }`}
-            />
-            <span className={snap.wanOnline ? "font-medium text-[var(--u5-ok)]" : "font-medium text-[var(--u5-bad)]"}>
-              {snap.wanOnline ? tr("在线") : tr("离线")}
-            </span>
-            {typeof snap.router.wan1LatencyMs === "number" && snap.router.wan1LatencyMs > 0 && (
-              <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                {Math.round(snap.router.wan1LatencyMs)} ms
-              </span>
-            )}
-          </div>
-        </div>
+        <MobileWanModemCard snap={snap} dualNode={dualNode} cleanModemLabel={cleanModemLabel} />
 
         {/* Animated Vertical Flow Link: WAN -> Gateway */}
         <FlowVerticalConnector txMbps={wanUp} rxMbps={wanDown} />
 
         {/* Gateway Node */}
-        <div className="u5-m-card flex min-h-[72px] items-center gap-3 px-3.5 py-3">
-          <div className="shrink-0">
-            <HardwareGlyph
-              kind={dualNode ? "router-be3600" : "gateway"}
-              ports={dualNode ? undefined : snap.ports}
-              chassisProfile={caps.chassisProfile}
-              size="md"
-            />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-              {gwTitle}
-            </div>
-            <div className="u5-mono truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-              {dualNode && gwRouter?.ip
-                ? `${gwRouter.ip} / ${tr("{0} 台在线", onlineClients.length)}`
-                : tr("{0} 台在线 / {1}/{2} 网口", onlineClients.length, upPortCount, totalPortCount)}
-            </div>
-          </div>
-          <div className="u5-mono flex shrink-0 flex-col items-end gap-0.5 text-right text-[length:var(--u5-fs-sm)] font-semibold leading-tight">
-            <span className="text-[var(--rate-up)]">↑ {formatClientRate(wanUp)}</span>
-            <span className="text-[var(--rate-down)]">↓ {formatClientRate(wanDown)}</span>
-          </div>
-        </div>
+        <MobileGatewayNodeCard
+          snap={snap}
+          dualNode={dualNode}
+          chassisProfile={caps.chassisProfile}
+          gwTitle={gwTitle}
+          gwIp={gwRouter?.ip}
+          visibleClientCount={visibleClientCount}
+          upPortCount={upPortCount}
+          totalPortCount={totalPortCount}
+          wanUp={wanUp}
+          wanDown={wanDown}
+        />
 
         {/* Vertical Backbone & All Top-Level Branches */}
         <div className="relative mt-3 flex flex-col gap-3 pl-5">
@@ -789,7 +852,7 @@ export function MobileTopologyTree({
               onClick={toggleAll}
               className="min-h-[44px] px-1 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)]"
             >
-              {anyExpanded ? tr("收起明细") : tr("展开全部 ({0})", onlineClients.length)}
+              {anyExpanded ? tr("收起明细") : tr("展开全部 ({0})", visibleClientCount)}
             </button>
           )}
         </div>

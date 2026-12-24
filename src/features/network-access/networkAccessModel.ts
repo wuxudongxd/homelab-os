@@ -1,13 +1,16 @@
 import { tr } from "../../i18n/index.ts";
 import { isValidNum } from "../../lib/format.ts";
+import { isRouterOrApClient } from "../../lib/clientGuards.ts";
 import type { GlyphKind } from "../../components/HardwareGlyph";
 import type {
   CaddyAccessRoute,
+  GatewayRouterPort,
   NetworkAccessInspectTarget,
   NetworkAccessPayload,
   NetworkSnapshot,
   SpecialNodeTelemetry,
   TailscalePeerInfo,
+  TlsCertInfo,
 } from "../../types/network";
 
 export type NetworkAccessSpotlight = "all" | "lan" | "tailscale" | "outbound";
@@ -27,6 +30,7 @@ export type NetworkAccessNodeId =
   | "peer-1";
 
 export type CaddyRouteFilter = "all" | "sso" | "exception";
+export type ResolvedPeerLinkType = "lan-direct" | "wan-direct" | "derp" | "offline";
 
 export const DEFAULT_NODE_FOR_INSPECT: Readonly<Record<NetworkAccessInspectTarget, NetworkAccessNodeId>> = {
   tailscale: "eq13-ts",
@@ -88,6 +92,18 @@ export function getNonDerpPeers(peers: readonly TailscalePeerInfo[]): TailscaleP
     });
 }
 
+export function resolvePeerLinkType(peer: TailscalePeerInfo | undefined): ResolvedPeerLinkType {
+  if (!peer || !peer.online || peer.linkType === "offline") return "offline";
+  if (peer.linkType === "lan-direct") return "lan-direct";
+  if (peer.linkType === "wan-direct") return "wan-direct";
+  if (peer.linkType === "derp") return "derp";
+  return peer.direct ? "wan-direct" : "derp";
+}
+
+export function isDirectPeerLink(linkType: ResolvedPeerLinkType): boolean {
+  return linkType === "lan-direct" || linkType === "wan-direct";
+}
+
 export function inferPeerGlyphKind(peer: Pick<TailscalePeerInfo, "hostName" | "os">): GlyphKind {
   const os = (peer.os ?? "").toLowerCase();
   const host = peer.hostName.toLowerCase();
@@ -125,11 +141,16 @@ export function shortIpSuffix(ip: string | undefined): string {
   return trimmed;
 }
 
+export function activeCerts(certs: readonly TlsCertInfo[]): TlsCertInfo[] {
+  return certs.filter((c) => !c.orphaned);
+}
+
 export function extractWildcardDomain(access: NetworkAccessPayload): string | null {
+  const liveCerts = activeCerts(access.certs);
   const candidates = [
     access.architecture.publicDnsDomain,
     access.dns.domain,
-    access.certs[0]?.domain,
+    liveCerts[0]?.domain ?? access.certs[0]?.domain,
   ];
   for (const raw of candidates) {
     if (!raw) continue;
@@ -145,8 +166,9 @@ export function extractWildcardDomain(access: NetworkAccessPayload): string | nu
 }
 
 export function minCertDaysLeft(access: NetworkAccessPayload): number | null {
+  const list = activeCerts(access.certs);
   let minDays: number | null = null;
-  for (const cert of access.certs) {
+  for (const cert of list) {
     if (!isValidNum(cert.daysLeft)) continue;
     if (minDays === null || cert.daysLeft < minDays) minDays = cert.daysLeft;
   }
@@ -219,24 +241,42 @@ export function derpBarPct(latencyMs: number, maxMs: number): number {
 }
 
 export function peerLinkLabel(peer: TailscalePeerInfo): string {
-  if (!peer.online || peer.linkType === "offline") return tr("离线");
-  if (peer.linkType === "lan-direct") return tr("LAN 直连");
-  if (peer.linkType === "wan-direct") return tr("WAN 直连");
-  if (peer.linkType === "derp") return tr("DERP 中继");
-  return peer.direct ? tr("直连") : tr("中继");
+  const link = resolvePeerLinkType(peer);
+  if (link === "offline") return tr("离线");
+  if (link === "lan-direct") return tr("LAN 直连");
+  if (link === "wan-direct") return tr("WAN 直连");
+  return tr("DERP 中继");
 }
 
 export function peerLinkTone(peer: TailscalePeerInfo): "ok" | "blue" | "warn" | "muted" {
-  if (!peer.online || peer.linkType === "offline") return "muted";
-  if (peer.linkType === "lan-direct" || peer.linkType === "wan-direct" || peer.direct) return "ok";
+  const link = resolvePeerLinkType(peer);
+  if (link === "offline") return "muted";
+  if (isDirectPeerLink(link)) return "ok";
   return "blue";
 }
 
 export function caddyAuthLabel(auth: CaddyAccessRoute["auth"]): string {
   if (auth === "sso") return "SSO";
+  if (auth === "sso-portal") return tr("认证入口");
+  if (auth === "app-auth") return tr("应用认证");
   if (auth === "mixed") return tr("混合");
   if (auth === "public") return tr("公开");
   return tr("仅 Tailnet");
+}
+
+export function caddyAuthTone(auth: CaddyAccessRoute["auth"]): "ok" | "blue" | "warn" | "muted" {
+  if (auth === "sso") return "ok";
+  if (auth === "sso-portal" || auth === "tailnet") return "blue";
+  if (auth === "app-auth") return "muted";
+  return "warn";
+}
+
+export function formatRouterPortStatus(p: GatewayRouterPort): string {
+  if (!p.linkUp) return tr("未连接");
+  const spd = isValidNum(p.speedMbps) && p.speedMbps > 0 ? p.speedMbps : p.maxSpeedMbps;
+  if (spd >= 2500) return "2.5G";
+  if (spd >= 1000) return "1G";
+  return `${spd}M`;
 }
 
 export function safeHttpsHref(host: string): string | null {
@@ -278,7 +318,7 @@ export function summarizeRouterBandCounts(snap: NetworkSnapshot): {
   iot: number;
 } {
   const onlineClients = snap.clients.filter(
-    (c) => c.online && c.kind !== "router-ap" && c.kind !== "mesh-ap",
+    (c) => c.online && c.band !== "vpn" && !isRouterOrApClient(c, snap),
   );
   if (onlineClients.length > 0) {
     return {
@@ -297,6 +337,26 @@ export function summarizeRouterBandCounts(snap: NetworkSnapshot): {
     g24: 0,
     iot: 0,
   };
+}
+
+export function resolveExposureSummary(snap: NetworkSnapshot, access: NetworkAccessPayload): {
+  wanIsPrivate?: boolean;
+  portForwards?: number;
+  publicExposed: number;
+} {
+  const gw = snap.gatewayRouter;
+  const wanIsPrivate = access.architecture.wanIsPrivate ?? gw?.wanIsPrivate;
+  const portForwards = isValidNum(access.architecture.routerPortForwards)
+    ? access.architecture.routerPortForwards
+    : isValidNum(gw?.portForwards)
+      ? gw.portForwards
+      : undefined;
+  const publicExposed = wanIsPrivate
+    ? 0
+    : isValidNum(access.architecture.publicExposedPorts)
+      ? access.architecture.publicExposedPorts
+      : (portForwards ?? 0);
+  return { wanIsPrivate, portForwards, publicExposed };
 }
 
 export function buildFallbackAccess(snap: NetworkSnapshot): NetworkAccessPayload {

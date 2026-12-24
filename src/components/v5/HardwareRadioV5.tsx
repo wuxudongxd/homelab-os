@@ -65,7 +65,7 @@ export function HardwareRadioV5({
     [snapProp, storeSlice],
   );
   const compact = useCompactLayout();
-  const [selectedPortId, setSelectedPortId] = useState<string>("eth0");
+  const [selectedPortId, setSelectedPortId] = useState<string>("");
   const [portSeries, setPortSeries] = useState<LivePortHistorySeries[]>([]);
   const [portStepSec, setPortStepSec] = useState(300);
 

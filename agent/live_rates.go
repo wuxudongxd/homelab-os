@@ -198,6 +198,31 @@ func appendRate(series []RateSample, now time.Time, dt float64, tx, rx, prevTx, 
 
 type trafficTotals = model.TrafficTotals
 
+// mihomoTotals24h returns the last 24h Mihomo-observed proxy vs direct bytes strictly from
+// Mihomo's own traffic buckets (never mixed with upstream router WAN counters).
+func (tc *TrafficCollector) mihomoTotals24h(now time.Time) (proxyBytes, directBytes uint64, ok bool) {
+	if tc == nil {
+		return 0, 0, false
+	}
+	cutoff := now.Truncate(time.Minute).Add(-24 * time.Hour).Unix()
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
+	seen := false
+	add := func(b *TrafficMinuteBucket) {
+		if b == nil || b.MinuteUnix < cutoff {
+			return
+		}
+		seen = true
+		proxyBytes += b.ProxyDown + b.ProxyUp
+		directBytes += b.DirectDown + b.DirectUp
+	}
+	for _, b := range tc.sealed {
+		add(b)
+	}
+	add(tc.current)
+	return proxyBytes, directBytes, seen
+}
+
 // Use the same minute boundary and unfiltered counters as 24h analytics.
 // The live header needs neither domain rankings nor another client poll.
 func (tc *TrafficCollector) totals24h(now time.Time) *trafficTotals {

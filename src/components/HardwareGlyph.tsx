@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { tr } from "../i18n/index.ts";
 import { N150Chassis } from "./N150Chassis";
 import { EQ13Chassis } from "./eq13/EQ13Chassis";
@@ -261,6 +262,8 @@ export function HardwareGlyph({
   chassisProfile?: ChassisProfile;
   size?: "xs" | "sm" | "md" | "lg";
 }) {
+  const uid = useId().replace(/:/g, "");
+  const gid = (name: string) => `${uid}-${name}`;
   const isWideGateway = kind === "gateway" && chassisProfile !== "beelink-eq13";
   const wrapClass = isWideGateway
     ? size === "xs"
@@ -285,19 +288,19 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 256 256" fill="none" className="h-11 w-11 drop-shadow-[0_2px_4px_rgba(0,111,255,0.2)]" aria-label={tr("中国电信")}>
             <defs>
-              <linearGradient id="hgCtMain" x1="36" y1="24" x2="216" y2="224" gradientUnits="userSpaceOnUse">
+              <linearGradient id={gid("hgCtMain")} x1="36" y1="24" x2="216" y2="224" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stopColor="#0095FF" />
                 <stop offset="52%" stopColor="#0066D6" />
                 <stop offset="100%" stopColor="#0047A8" />
               </linearGradient>
-              <linearGradient id="hgCtRibbon" x1="20" y1="108" x2="236" y2="28" gradientUnits="userSpaceOnUse">
+              <linearGradient id={gid("hgCtRibbon")} x1="20" y1="108" x2="236" y2="28" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stopColor="#004CB0" />
                 <stop offset="48%" stopColor="#0084F4" />
                 <stop offset="100%" stopColor="#19A8FF" />
               </linearGradient>
             </defs>
-            <path fill="url(#hgCtRibbon)" d="M90 31C56 40 20 68 20 96C20 120 52 134 98 128C152 121 236 90 236 47C236 25 210 14 172 15C192 24 202 36 196 50C188 70 140 94 96 97C68 99 54 90 56 76C58 61 73 46 92 38L90 31Z" />
-            <path fill="url(#hgCtMain)" d="M164 47C158 26 144 16 128 17C108 18 92 42 86 82C80 124 84 174 96 204C106 226 128 232 148 218C164 206 174 182 178 148L158 146C153 172 145 188 135 191C124 194 118 180 116 154C114 125 117 85 124 62C129 45 137 39 144 43C149 46 152 51 155 55L164 47Z" />
+            <path fill={`url(#${gid("hgCtRibbon")})`} d="M90 31C56 40 20 68 20 96C20 120 52 134 98 128C152 121 236 90 236 47C236 25 210 14 172 15C192 24 202 36 196 50C188 70 140 94 96 97C68 99 54 90 56 76C58 61 73 46 92 38L90 31Z" />
+            <path fill={`url(#${gid("hgCtMain")})`} d="M164 47C158 26 144 16 128 17C108 18 92 42 86 82C80 124 84 174 96 204C106 226 128 232 148 218C164 206 174 182 178 148L158 146C153 172 145 188 135 191C124 194 118 180 116 154C114 125 117 85 124 62C129 45 137 39 144 43C149 46 152 51 155 55L164 47Z" />
           </svg>
         );
 
@@ -306,21 +309,21 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 64 58" className="h-11 w-11 drop-shadow-[0_4px_7px_rgba(15,23,42,0.22)]">
             <defs>
-              <linearGradient id="hgOntTop" x1="0.06" y1="0" x2="0.94" y2="1">
+              <linearGradient id={gid("hgOntTop")} x1="0.06" y1="0" x2="0.94" y2="1">
                 <stop offset="0%" stopColor="#ffffff" />
                 <stop offset="56%" stopColor="#f1f5f9" />
                 <stop offset="100%" stopColor="#dce3ec" />
               </linearGradient>
-              <linearGradient id="hgOntFront" x1="0" y1="0" x2="1" y2="0.4">
+              <linearGradient id={gid("hgOntFront")} x1="0" y1="0" x2="1" y2="0.4">
                 <stop offset="0%" stopColor="#e6ecf4" />
                 <stop offset="55%" stopColor="#d3dce7" />
                 <stop offset="100%" stopColor="#bcc7d6" />
               </linearGradient>
-              <linearGradient id="hgOntSide" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgOntSide")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#b5c0cf" />
                 <stop offset="100%" stopColor="#8f9bad" />
               </linearGradient>
-              <linearGradient id="hgOntPaddle" x1="0" y1="0" x2="1" y2="0">
+              <linearGradient id={gid("hgOntPaddle")} x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0%" stopColor="#f8fafc" />
                 <stop offset="65%" stopColor="#e4eaf2" />
                 <stop offset="100%" stopColor="#cbd5e1" />
@@ -333,7 +336,7 @@ export function HardwareGlyph({
             {ONT_MODEM_GEOM.antennas.map((ant, idx) => (
               <g key={idx}>
                 <polygon points={ant.side} fill="#9aa6b7" stroke="#8592a5" strokeWidth="0.35" />
-                <polygon points={ant.front} fill="url(#hgOntPaddle)" stroke="#cbd5e1" strokeWidth="0.4" />
+                <polygon points={ant.front} fill={`url(#${gid("hgOntPaddle")})`} stroke="#cbd5e1" strokeWidth="0.4" />
                 <polygon points={ant.top} fill="#ffffff" stroke="#d5dde8" strokeWidth="0.3" />
                 <line x1={ant.ribT[0]} y1={ant.ribT[1]} x2={ant.ribB[0]} y2={ant.ribB[1]} stroke="#b8c3d1" strokeWidth="0.45" />
               </g>
@@ -342,9 +345,9 @@ export function HardwareGlyph({
             <polygon points={ONT_MODEM_GEOM.footFront} fill="#1e293b" opacity="0.48" />
             <polygon points={ONT_MODEM_GEOM.footSide} fill="#0f172a" opacity="0.56" />
             {/* Main horizontal ONT enclosure */}
-            <polygon points={ONT_MODEM_GEOM.rightSide} fill="url(#hgOntSide)" stroke="#8b97a9" strokeWidth="0.45" strokeLinejoin="round" />
-            <polygon points={ONT_MODEM_GEOM.frontFace} fill="url(#hgOntFront)" stroke="#bfc9d8" strokeWidth="0.5" strokeLinejoin="round" />
-            <polygon points={ONT_MODEM_GEOM.topFace} fill="url(#hgOntTop)" stroke="#cbd5e1" strokeWidth="0.55" strokeLinejoin="round" />
+            <polygon points={ONT_MODEM_GEOM.rightSide} fill={`url(#${gid("hgOntSide")})`} stroke="#8b97a9" strokeWidth="0.45" strokeLinejoin="round" />
+            <polygon points={ONT_MODEM_GEOM.frontFace} fill={`url(#${gid("hgOntFront")})`} stroke="#bfc9d8" strokeWidth="0.5" strokeLinejoin="round" />
+            <polygon points={ONT_MODEM_GEOM.topFace} fill={`url(#${gid("hgOntTop")})`} stroke="#cbd5e1" strokeWidth="0.55" strokeLinejoin="round" />
             <line
               x1={ONT_MODEM_GEOM.topRimL[0]}
               y1={ONT_MODEM_GEOM.topRimL[1]}
@@ -390,17 +393,17 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 64 56" className="h-11 w-11 drop-shadow-[0_4px_7px_rgba(15,23,42,0.28)]">
             <defs>
-              <linearGradient id="hgAccelTop" x1="0.1" y1="0" x2="0.9" y2="1">
+              <linearGradient id={gid("hgAccelTop")} x1="0.1" y1="0" x2="0.9" y2="1">
                 <stop offset="0%" stopColor="#334155" />
                 <stop offset="55%" stopColor="#1e293b" />
                 <stop offset="100%" stopColor="#0f172a" />
               </linearGradient>
-              <linearGradient id="hgAccelFront" x1="0" y1="0" x2="1" y2="0">
+              <linearGradient id={gid("hgAccelFront")} x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0%" stopColor="#111827" />
                 <stop offset="50%" stopColor="#1f2937" />
                 <stop offset="100%" stopColor="#0b1120" />
               </linearGradient>
-              <linearGradient id="hgAccelBar" x1="0" y1="0" x2="1" y2="0">
+              <linearGradient id={gid("hgAccelBar")} x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0%" stopColor="#0ea5e9" />
                 <stop offset="55%" stopColor="#38bdf8" />
                 <stop offset="100%" stopColor="#6366f1" />
@@ -409,15 +412,15 @@ export function HardwareGlyph({
             {/* Floating dark pedestal shadow */}
             <polygon points="10,41 54,41 50,45 14,45" fill="#020617" opacity="0.55" />
             {/* Sleek beveled octagonal top deck */}
-            <polygon points="14,14 50,14 58,28 6,28" fill="url(#hgAccelTop)" stroke="#475569" strokeWidth="0.7" strokeLinejoin="round" />
+            <polygon points="14,14 50,14 58,28 6,28" fill={`url(#${gid("hgAccelTop")})`} stroke="#475569" strokeWidth="0.7" strokeLinejoin="round" />
             {/* Front beveled face */}
-            <polygon points="6,28 58,28 54,41 10,41" fill="url(#hgAccelFront)" stroke="#334155" strokeWidth="0.7" strokeLinejoin="round" />
+            <polygon points="6,28 58,28 54,41 10,41" fill={`url(#${gid("hgAccelFront")})`} stroke="#334155" strokeWidth="0.7" strokeLinejoin="round" />
             {/* Top specular rim */}
             <line x1="8" y1="28" x2="56" y2="28" stroke="#94a3b8" strokeOpacity="0.42" strokeWidth="0.8" />
             {/* Minimalist double-chevron speed mark on top deck */}
             <path d="M27 18.5L31.5 21L27 23.5M33.5 18.5L38 21L33.5 23.5" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" opacity="0.9" />
             {/* Front signature cyan-indigo luminous status bar */}
-            <rect x="18" y="33.2" width="28" height="2.6" rx="1.3" fill="url(#hgAccelBar)" />
+            <rect x="18" y="33.2" width="28" height="2.6" rx="1.3" fill={`url(#${gid("hgAccelBar")})`} />
             <circle cx="13.5" cy="34.5" r="1.2" fill="#22c55e" />
           </svg>
         );
@@ -428,27 +431,27 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 64 64" className="h-11 w-11 drop-shadow-[0_4px_8px_rgba(15,23,42,0.34)]">
             <defs>
-              <linearGradient id="hgBe6500Side" x1="0" y1="0" x2="1" y2="0.15">
+              <linearGradient id={gid("hgBe6500Side")} x1="0" y1="0" x2="1" y2="0.15">
                 <stop offset="0%" stopColor="#323845" />
                 <stop offset="30%" stopColor="#1f242d" />
                 <stop offset="100%" stopColor="#0f1218" />
               </linearGradient>
-              <linearGradient id="hgBe6500Top" x1="0" y1="0" x2="1" y2="0.5">
+              <linearGradient id={gid("hgBe6500Top")} x1="0" y1="0" x2="1" y2="0.5">
                 <stop offset="0%" stopColor="#525b6c" />
                 <stop offset="100%" stopColor="#232833" />
               </linearGradient>
-              <linearGradient id="hgBe6500Front" x1="0" y1="0" x2="1" y2="0">
+              <linearGradient id={gid("hgBe6500Front")} x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0%" stopColor="#252b35" />
                 <stop offset="48%" stopColor="#444d5c" />
                 <stop offset="100%" stopColor="#1b2029" />
               </linearGradient>
-              <linearGradient id="hgBe6500FluteSheen" x1="0.15" y1="0" x2="0.85" y2="0.9">
+              <linearGradient id={gid("hgBe6500FluteSheen")} x1="0.15" y1="0" x2="0.85" y2="0.9">
                 <stop offset="0%" stopColor="#ffffff" stopOpacity="0.20" />
                 <stop offset="42%" stopColor="#e2e8f0" stopOpacity="0.30" />
                 <stop offset="68%" stopColor="#ffffff" stopOpacity="0.05" />
                 <stop offset="100%" stopColor="#000000" stopOpacity="0.24" />
               </linearGradient>
-              <linearGradient id="hgBe6500Glow" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={gid("hgBe6500Glow")} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
                 <stop offset="30%" stopColor="#f8fafc" stopOpacity="0.85" />
                 <stop offset="70%" stopColor="#e2e8f0" stopOpacity="0.50" />
@@ -461,9 +464,9 @@ export function HardwareGlyph({
             <polygon points={BE6500_GEOM.neckFront} fill="#07090d" />
             <polygon points={BE6500_GEOM.neckSide} fill="#06080b" />
             {/* Flat rectangular 70 x 250 mm top cap */}
-            <polygon points={BE6500_GEOM.topFace} fill="url(#hgBe6500Top)" stroke="#586375" strokeWidth="0.45" />
+            <polygon points={BE6500_GEOM.topFace} fill={`url(#${gid("hgBe6500Top")})`} stroke="#586375" strokeWidth="0.45" />
             {/* Wide 250 x 300 mm vertically-brushed matte-black side slab */}
-            <polygon points={BE6500_GEOM.sideFace} fill="url(#hgBe6500Side)" stroke="#444e5e" strokeWidth="0.5" />
+            <polygon points={BE6500_GEOM.sideFace} fill={`url(#${gid("hgBe6500Side")})`} stroke="#444e5e" strokeWidth="0.5" />
             {BE6500_GEOM.grains.map((g, i) => (
               <line
                 key={i}
@@ -488,7 +491,7 @@ export function HardwareGlyph({
             {/* Deep recessed vertical reveal groove */}
             <polygon points={BE6500_GEOM.revealGroove} fill="#05070a" />
             {/* Narrow 70 x 300 mm vertically-fluted front spine */}
-            <polygon points={BE6500_GEOM.frontFace} fill="url(#hgBe6500Front)" stroke="#586375" strokeWidth="0.5" />
+            <polygon points={BE6500_GEOM.frontFace} fill={`url(#${gid("hgBe6500Front")})`} stroke="#586375" strokeWidth="0.5" />
             {BE6500_GEOM.flutes.map((f, i) => (
               <line key={`f-${i}`} x1={f.t[0]} y1={f.t[1]} x2={f.b[0]} y2={f.b[1]} stroke="#090b10" strokeWidth="0.55" />
             ))}
@@ -504,17 +507,17 @@ export function HardwareGlyph({
                 strokeWidth="0.35"
               />
             ))}
-            <polygon points={BE6500_GEOM.frontFace} fill="url(#hgBe6500FluteSheen)" />
+            <polygon points={BE6500_GEOM.frontFace} fill={`url(#${gid("hgBe6500FluteSheen")})`} />
             <line
               x1={BE6500_GEOM.glowT[0]}
               y1={BE6500_GEOM.glowT[1]}
               x2={BE6500_GEOM.glowB[0]}
               y2={BE6500_GEOM.glowB[1]}
-              stroke="url(#hgBe6500Glow)"
+              stroke={`url(#${gid("hgBe6500Glow")})`}
               strokeWidth="0.85"
               strokeLinecap="round"
             />
-            <text
+            <text aria-hidden="true"
               x={BE6500_GEOM.logoP[0]}
               y={BE6500_GEOM.logoP[1]}
               textAnchor="middle"
@@ -538,21 +541,21 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 64 60" className="h-11 w-11 drop-shadow-[0_4px_7px_rgba(15,23,42,0.22)]">
             <defs>
-              <linearGradient id="hgBe3600Front" x1="0.08" y1="0" x2="0.92" y2="1">
+              <linearGradient id={gid("hgBe3600Front")} x1="0.08" y1="0" x2="0.92" y2="1">
                 <stop offset="0%" stopColor="#f8fafc" />
                 <stop offset="52%" stopColor="#e4e9f1" />
                 <stop offset="100%" stopColor="#c9d2df" />
               </linearGradient>
-              <linearGradient id="hgBe3600Side" x1="0" y1="0" x2="1" y2="0.8">
+              <linearGradient id={gid("hgBe3600Side")} x1="0" y1="0" x2="1" y2="0.8">
                 <stop offset="0%" stopColor="#b4bfce" />
                 <stop offset="100%" stopColor="#8893a5" />
               </linearGradient>
-              <linearGradient id="hgBe3600Paddle" x1="0" y1="0" x2="1" y2="0">
+              <linearGradient id={gid("hgBe3600Paddle")} x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0%" stopColor="#f6f8fb" />
                 <stop offset="65%" stopColor="#e6ebf2" />
                 <stop offset="100%" stopColor="#d2dae5" />
               </linearGradient>
-              <linearGradient id="hgBe3600Top" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={gid("hgBe3600Top")} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#a8b3c3" />
                 <stop offset="100%" stopColor="#eef2f7" />
               </linearGradient>
@@ -564,7 +567,7 @@ export function HardwareGlyph({
             {RD15_GEOM.antennas.map((ant, idx) => (
               <g key={idx}>
                 <polygon points={ant.side} fill="#9ea8b8" stroke="#8b96a8" strokeWidth="0.35" />
-                <polygon points={ant.front} fill="url(#hgBe3600Paddle)" stroke="#cbd5e1" strokeWidth="0.4" />
+                <polygon points={ant.front} fill={`url(#${gid("hgBe3600Paddle")})`} stroke="#cbd5e1" strokeWidth="0.4" />
                 <polygon points={ant.top} fill="#ffffff" stroke="#d4dce7" strokeWidth="0.3" />
                 {ant.ribs.map((r, ri) => (
                   <line key={ri} x1={r.t[0]} y1={r.t[1]} x2={r.b[0]} y2={r.b[1]} stroke="#b6c0ce" strokeWidth="0.45" />
@@ -572,7 +575,7 @@ export function HardwareGlyph({
                 {ant.badge && (
                   <>
                     <polygon points={ant.badge.poly} fill="#dde3ec" stroke="#9aa5b5" strokeWidth="0.45" />
-                    <text
+                    <text aria-hidden="true"
                       x={ant.badge.center[0]}
                       y={ant.badge.center[1] + 1.3}
                       textAnchor="middle"
@@ -588,13 +591,13 @@ export function HardwareGlyph({
               </g>
             ))}
             {/* Horizontal top shoulder connecting flush back antennas to front slanted edge */}
-            <polygon points={RD15_GEOM.topShoulder} fill="url(#hgBe3600Top)" stroke="#cbd5e1" strokeWidth="0.35" />
+            <polygon points={RD15_GEOM.topShoulder} fill={`url(#${gid("hgBe3600Top")})`} stroke="#cbd5e1" strokeWidth="0.35" />
             {/* Right side right-trapezoid profile: straight vertical back edge + forward-slanted front edge */}
-            <polygon points={RD15_GEOM.rightSide} fill="url(#hgBe3600Side)" stroke="#8b96a8" strokeWidth="0.45" />
+            <polygon points={RD15_GEOM.rightSide} fill={`url(#${gid("hgBe3600Side")})`} stroke="#8b96a8" strokeWidth="0.45" />
             {/* Slanted satin silver-white front faceplate */}
             <polygon
               points={RD15_GEOM.frontFace}
-              fill="url(#hgBe3600Front)"
+              fill={`url(#${gid("hgBe3600Front")})`}
               stroke="#cbd5e1"
               strokeWidth="0.65"
               strokeLinejoin="round"
@@ -608,7 +611,7 @@ export function HardwareGlyph({
               strokeWidth="0.8"
               strokeOpacity="0.9"
             />
-            <text
+            <text aria-hidden="true"
               x={RD15_GEOM.logoP[0]}
               y={RD15_GEOM.logoP[1]}
               textAnchor="middle"
@@ -638,11 +641,11 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 48 48" className="h-10 w-10 drop-shadow-[0_3px_6px_rgba(0,111,255,0.22)]">
             <defs>
-              <linearGradient id="hgProxyBlade" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgProxyBlade")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#283548" />
                 <stop offset="100%" stopColor="#0f172a" />
               </linearGradient>
-              <linearGradient id="hgProxyGlobe" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgProxyGlobe")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#006FFF" />
                 <stop offset="100%" stopColor="#38bdf8" />
               </linearGradient>
@@ -654,7 +657,7 @@ export function HardwareGlyph({
               width="34"
               height="11.5"
               rx="2.6"
-              fill="url(#hgProxyBlade)"
+              fill={`url(#${gid("hgProxyBlade")})`}
               stroke="#475569"
               strokeWidth="0.8"
             />
@@ -669,7 +672,7 @@ export function HardwareGlyph({
               width="34"
               height="11.5"
               rx="2.6"
-              fill="url(#hgProxyBlade)"
+              fill={`url(#${gid("hgProxyBlade")})`}
               stroke="#475569"
               strokeWidth="0.8"
             />
@@ -677,7 +680,7 @@ export function HardwareGlyph({
             <line x1="9" y1="30.8" x2="18" y2="30.8" stroke="#334155" strokeWidth="1.1" strokeLinecap="round" />
             {/* Sapphire encrypted Reality globe badge */}
             <circle cx="34.5" cy="33.5" r="9.2" fill="#ffffff" />
-            <circle cx="34.5" cy="33.5" r="8" fill="url(#hgProxyGlobe)" />
+            <circle cx="34.5" cy="33.5" r="8" fill={`url(#${gid("hgProxyGlobe")})`} />
             <ellipse cx="34.5" cy="33.5" rx="3.8" ry="7.6" fill="none" stroke="#ffffff" strokeOpacity="0.85" strokeWidth="1.1" />
             <line x1="26.8" y1="33.5" x2="42.2" y2="33.5" stroke="#ffffff" strokeOpacity="0.85" strokeWidth="1.1" />
             <path d="M28.2 29.8 Q34.5 31.8 40.8 29.8" fill="none" stroke="#ffffff" strokeOpacity="0.7" strokeWidth="0.9" />
@@ -690,27 +693,27 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 48 48" className="h-10 w-10 drop-shadow-[0_3px_5px_rgba(14,165,233,0.22)]">
             <defs>
-              <linearGradient id="hgDockerHull" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgDockerHull")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#38bdf8" />
                 <stop offset="55%" stopColor="#0284c7" />
                 <stop offset="100%" stopColor="#0369a1" />
               </linearGradient>
-              <linearGradient id="hgDockerBox" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={gid("hgDockerBox")} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#7dd3fc" />
                 <stop offset="100%" stopColor="#0ea5e9" />
               </linearGradient>
             </defs>
             {/* Top row container boxes */}
-            <rect x="19" y="10.5" width="5.2" height="4.8" rx="0.9" fill="url(#hgDockerBox)" stroke="#0284c7" strokeWidth="0.5" />
-            <rect x="25.2" y="10.5" width="5.2" height="4.8" rx="0.9" fill="url(#hgDockerBox)" stroke="#0284c7" strokeWidth="0.5" />
+            <rect x="19" y="10.5" width="5.2" height="4.8" rx="0.9" fill={`url(#${gid("hgDockerBox")})`} stroke="#0284c7" strokeWidth="0.5" />
+            <rect x="25.2" y="10.5" width="5.2" height="4.8" rx="0.9" fill={`url(#${gid("hgDockerBox")})`} stroke="#0284c7" strokeWidth="0.5" />
             {/* Middle row container boxes */}
-            <rect x="12.8" y="16.5" width="5.2" height="4.8" rx="0.9" fill="url(#hgDockerBox)" stroke="#0284c7" strokeWidth="0.5" />
-            <rect x="19" y="16.5" width="5.2" height="4.8" rx="0.9" fill="url(#hgDockerBox)" stroke="#0284c7" strokeWidth="0.5" />
-            <rect x="25.2" y="16.5" width="5.2" height="4.8" rx="0.9" fill="url(#hgDockerBox)" stroke="#0284c7" strokeWidth="0.5" />
+            <rect x="12.8" y="16.5" width="5.2" height="4.8" rx="0.9" fill={`url(#${gid("hgDockerBox")})`} stroke="#0284c7" strokeWidth="0.5" />
+            <rect x="19" y="16.5" width="5.2" height="4.8" rx="0.9" fill={`url(#${gid("hgDockerBox")})`} stroke="#0284c7" strokeWidth="0.5" />
+            <rect x="25.2" y="16.5" width="5.2" height="4.8" rx="0.9" fill={`url(#${gid("hgDockerBox")})`} stroke="#0284c7" strokeWidth="0.5" />
             {/* Whale hull */}
             <path
               d="M6.5 23.8 H34.8 C36.2 21.8 38.4 20.6 41.2 21.4 C41.6 23.6 40.6 25.6 38.8 26.8 C36.4 33.4 29.8 37.8 20.5 37.8 C11.4 37.8 6.4 32.5 6.5 23.8 Z"
-              fill="url(#hgDockerHull)"
+              fill={`url(#${gid("hgDockerHull")})`}
             />
             {/* Subtle belly highlight + eye */}
             <path d="M9.5 31.2 Q19.5 35.8 31.8 32.2" fill="none" stroke="#bae6fd" strokeOpacity="0.55" strokeWidth="1.2" strokeLinecap="round" />
@@ -723,18 +726,18 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 48 48" className="h-10 w-10 drop-shadow-[0_3px_5px_rgba(15,23,42,0.16)]">
             <defs>
-              <linearGradient id="hgDriveMetal" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgDriveMetal")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#ffffff" />
                 <stop offset="55%" stopColor="#e2e8f0" />
                 <stop offset="100%" stopColor="#cbd5e1" />
               </linearGradient>
-              <linearGradient id="hgDriveNvme" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgDriveNvme")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#263144" />
                 <stop offset="100%" stopColor="#0f172a" />
               </linearGradient>
             </defs>
             {/* Upper NVMe M.2 SSD blade tucked behind */}
-            <rect x="9" y="8" width="30" height="11" rx="2" fill="url(#hgDriveNvme)" stroke="#475569" strokeWidth="0.75" />
+            <rect x="9" y="8" width="30" height="11" rx="2" fill={`url(#${gid("hgDriveNvme")})`} stroke="#475569" strokeWidth="0.75" />
             {/* Gold PCIe edge contacts on left of NVMe */}
             {[9.5, 11.5, 13.5, 15.5].map((y) => (
               <line key={y} x1="9.6" y1={y} x2="12.2" y2={y} stroke="#f59e0b" strokeWidth="1.1" />
@@ -743,7 +746,7 @@ export function HardwareGlyph({
             <rect x="15.5" y="10.2" width="5.5" height="6.6" rx="0.8" fill="#334155" />
             <rect x="23" y="10.2" width="12.5" height="6.6" rx="0.8" fill="#1e293b" stroke="#475569" strokeWidth="0.5" />
             {/* Main brushed silver SATA enclosure */}
-            <rect x="6" y="17.5" width="36" height="22.5" rx="3.4" fill="url(#hgDriveMetal)" stroke="#94a3b8" strokeWidth="0.9" />
+            <rect x="6" y="17.5" width="36" height="22.5" rx="3.4" fill={`url(#${gid("hgDriveMetal")})`} stroke="#94a3b8" strokeWidth="0.9" />
             {/* Precision corner screws */}
             <circle cx="9.2" cy="20.5" r="0.85" fill="#94a3b8" />
             <circle cx="38.8" cy="20.5" r="0.85" fill="#94a3b8" />
@@ -763,14 +766,14 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 56 44" className="h-10 w-12 drop-shadow-[0_3px_5px_rgba(15,23,42,0.15)]">
             <defs>
-              <linearGradient id="hgMbScreen" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgMbScreen")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#1d4ed8" />
                 <stop offset="50%" stopColor="#6366f1" />
                 <stop offset="100%" stopColor="#38bdf8" />
               </linearGradient>
             </defs>
             <rect x="10" y="6" width="36" height="24" rx="2.5" fill="#1e293b" stroke="#475569" strokeWidth="0.7" />
-            <rect x="12" y="8" width="32" height="20" rx="1.2" fill="url(#hgMbScreen)" />
+            <rect x="12" y="8" width="32" height="20" rx="1.2" fill={`url(#${gid("hgMbScreen")})`} />
             <rect x="24.5" y="8" width="7" height="2" rx="0.8" fill="#0f172a" />
             <path d="M5 31.5 H51 L48.5 35 H7.5 Z" fill="#cbd5e1" stroke="#94a3b8" strokeWidth="0.6" />
             <rect x="23" y="31.5" width="10" height="1.2" rx="0.6" fill="#64748b" />
@@ -781,12 +784,12 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 52 44" className="h-10 w-12 drop-shadow-[0_3px_5px_rgba(15,23,42,0.14)]">
             <defs>
-              <linearGradient id="hgMiniTop" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgMiniTop")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#f8fafc" />
                 <stop offset="100%" stopColor="#cbd5e1" />
               </linearGradient>
             </defs>
-            <rect x="7" y="13" width="38" height="18" rx="5" fill="url(#hgMiniTop)" stroke="#94a3b8" strokeWidth="0.9" />
+            <rect x="7" y="13" width="38" height="18" rx="5" fill={`url(#${gid("hgMiniTop")})`} stroke="#94a3b8" strokeWidth="0.9" />
             <rect x="10" y="25" width="32" height="4" rx="2" fill="#1e293b" opacity="0.85" />
             <circle cx="37" cy="21" r="1.3" fill="#22c55e" />
             <rect x="15" y="20.5" width="5" height="1.4" rx="0.7" fill="#64748b" />
@@ -797,14 +800,14 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 52 44" className="h-10 w-12 drop-shadow-[0_3px_5px_rgba(15,23,42,0.16)]">
             <defs>
-              <linearGradient id="hgIpadScr" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgIpadScr")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#0ea5e9" />
                 <stop offset="55%" stopColor="#6366f1" />
                 <stop offset="100%" stopColor="#a855f7" />
               </linearGradient>
             </defs>
             <rect x="7" y="7" width="38" height="30" rx="4" fill="#1e293b" stroke="#64748b" strokeWidth="0.9" />
-            <rect x="9.5" y="9.5" width="33" height="25" rx="2.2" fill="url(#hgIpadScr)" />
+            <rect x="9.5" y="9.5" width="33" height="25" rx="2.2" fill={`url(#${gid("hgIpadScr")})`} />
             <circle cx="26" cy="8.3" r="0.7" fill="#94a3b8" />
           </svg>
         );
@@ -826,14 +829,14 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 36 48" className="h-10 w-8 drop-shadow-[0_3px_5px_rgba(15,23,42,0.18)]">
             <defs>
-              <linearGradient id="hgIphoneScr" x1="0" y1="0" x2="0.6" y2="1">
+              <linearGradient id={gid("hgIphoneScr")} x1="0" y1="0" x2="0.6" y2="1">
                 <stop offset="0%" stopColor="#0f172a" />
                 <stop offset="48%" stopColor="#1e3a8a" />
                 <stop offset="100%" stopColor="#38bdf8" />
               </linearGradient>
             </defs>
             <rect x="6.5" y="4.5" width="23" height="39" rx="5" fill="#1e293b" stroke="#94a3b8" strokeWidth="1" />
-            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3.4" fill="url(#hgIphoneScr)" />
+            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3.4" fill={`url(#${gid("hgIphoneScr")})`} />
             <rect x="14" y="8.4" width="8" height="2.2" rx="1.1" fill="#020617" />
             <rect x="14.5" y="38.5" width="7" height="1" rx="0.5" fill="#ffffff" opacity="0.55" />
           </svg>
@@ -874,14 +877,14 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 36 48" className="h-10 w-8 drop-shadow-[0_3px_5px_rgba(249,115,22,0.2)]">
             <defs>
-              <linearGradient id="hgMiPhone" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgMiPhone")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#1e293b" />
                 <stop offset="55%" stopColor="#c2410c" />
                 <stop offset="100%" stopColor="#fb923c" />
               </linearGradient>
             </defs>
             <rect x="6.5" y="4.5" width="23" height="39" rx="4.5" fill="#18181b" stroke="#f97316" strokeWidth="0.9" />
-            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3" fill="url(#hgMiPhone)" />
+            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3" fill={`url(#${gid("hgMiPhone")})`} />
             <circle cx="18" cy="9.2" r="1.2" fill="#09090b" />
             <rect x="11.5" y="13" width="7" height="7" rx="1.6" fill="#09090b" opacity="0.38" />
             <circle cx="13.8" cy="15.2" r="1.1" fill="#fed7aa" opacity="0.85" />
@@ -894,14 +897,14 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 36 48" className="h-10 w-8 drop-shadow-[0_3px_5px_rgba(225,29,72,0.2)]">
             <defs>
-              <linearGradient id="hgHwPhone" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgHwPhone")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#1c1917" />
                 <stop offset="60%" stopColor="#9f1239" />
                 <stop offset="100%" stopColor="#fb7185" />
               </linearGradient>
             </defs>
             <rect x="6.5" y="4.5" width="23" height="39" rx="4.5" fill="#1c1917" stroke="#e11d48" strokeWidth="0.9" />
-            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3" fill="url(#hgHwPhone)" />
+            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3" fill={`url(#${gid("hgHwPhone")})`} />
             <circle cx="18" cy="17" r="4.5" fill="#09090b" opacity="0.45" stroke="#fda4af" strokeWidth="0.9" />
             <circle cx="18" cy="17" r="1.6" fill="#ffe4e6" opacity="0.85" />
           </svg>
@@ -912,14 +915,14 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 36 48" className="h-10 w-8 drop-shadow-[0_3px_5px_rgba(37,99,235,0.2)]">
             <defs>
-              <linearGradient id="hgSamPhone" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgSamPhone")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#0f172a" />
                 <stop offset="55%" stopColor="#1d4ed8" />
                 <stop offset="100%" stopColor="#60a5fa" />
               </linearGradient>
             </defs>
             <rect x="6.5" y="4.5" width="23" height="39" rx="2.4" fill="#0f172a" stroke="#64748b" strokeWidth="1" />
-            <rect x="8.3" y="6.4" width="19.4" height="35.2" rx="1.4" fill="url(#hgSamPhone)" />
+            <rect x="8.3" y="6.4" width="19.4" height="35.2" rx="1.4" fill={`url(#${gid("hgSamPhone")})`} />
             <circle cx="18" cy="8.8" r="1" fill="#020617" />
             <circle cx="13" cy="13.5" r="1.4" fill="#e0f2fe" opacity="0.7" />
             <circle cx="13" cy="17.8" r="1.4" fill="#e0f2fe" opacity="0.7" />
@@ -932,14 +935,14 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 36 48" className="h-10 w-8 drop-shadow-[0_3px_5px_rgba(16,185,129,0.2)]">
             <defs>
-              <linearGradient id="hgOppoPhone" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgOppoPhone")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#064e3b" />
                 <stop offset="60%" stopColor="#059669" />
                 <stop offset="100%" stopColor="#34d399" />
               </linearGradient>
             </defs>
             <rect x="6.5" y="4.5" width="23" height="39" rx="4.5" fill="#064e3b" stroke="#10b981" strokeWidth="0.9" />
-            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3" fill="url(#hgOppoPhone)" />
+            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3" fill={`url(#${gid("hgOppoPhone")})`} />
             <circle cx="18" cy="16.5" r="4.2" fill="#022c22" opacity="0.45" stroke="#a7f3d0" strokeWidth="0.9" />
           </svg>
         );
@@ -949,14 +952,14 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 36 48" className="h-10 w-8 drop-shadow-[0_3px_5px_rgba(14,165,233,0.2)]">
             <defs>
-              <linearGradient id="hgVivoPhone" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgVivoPhone")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#0c4a6e" />
                 <stop offset="60%" stopColor="#0284c7" />
                 <stop offset="100%" stopColor="#38bdf8" />
               </linearGradient>
             </defs>
             <rect x="6.5" y="4.5" width="23" height="39" rx="4.5" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="0.9" />
-            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3" fill="url(#hgVivoPhone)" />
+            <rect x="8.5" y="6.8" width="19" height="34.4" rx="3" fill={`url(#${gid("hgVivoPhone")})`} />
             <circle cx="18" cy="16.5" r="4.2" fill="#082f49" opacity="0.45" stroke="#bae6fd" strokeWidth="0.9" />
           </svg>
         );
@@ -1050,12 +1053,12 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 44 48" className="h-10 w-10 drop-shadow-[0_3px_5px_rgba(15,23,42,0.14)]">
             <defs>
-              <linearGradient id="hgCamBody" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={gid("hgCamBody")} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#ffffff" />
                 <stop offset="100%" stopColor="#e2e8f0" />
               </linearGradient>
             </defs>
-            <rect x="11" y="6" width="22" height="31" rx="11" fill="url(#hgCamBody)" stroke="#cbd5e1" strokeWidth="1.1" />
+            <rect x="11" y="6" width="22" height="31" rx="11" fill={`url(#${gid("hgCamBody")})`} stroke="#cbd5e1" strokeWidth="1.1" />
             <rect x="13" y="36" width="18" height="5" rx="2.5" fill="#cbd5e1" />
             <circle cx="22" cy="19" r="6.5" fill="#0f172a" />
             <circle cx="22" cy="19" r="3" fill="#1d4ed8" />
@@ -1069,12 +1072,12 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 54 44" className="h-10 w-12 drop-shadow-[0_3px_6px_rgba(15,23,42,0.20)]">
             <defs>
-              <linearGradient id="hgProjBody" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={gid("hgProjBody")} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#475569" />
                 <stop offset="45%" stopColor="#334155" />
                 <stop offset="100%" stopColor="#1e293b" />
               </linearGradient>
-              <radialGradient id="hgProjLens" cx="38%" cy="35%" r="65%">
+              <radialGradient id={gid("hgProjLens")} cx="38%" cy="35%" r="65%">
                 <stop offset="0%" stopColor="#38bdf8" />
                 <stop offset="35%" stopColor="#1d4ed8" />
                 <stop offset="75%" stopColor="#0f172a" />
@@ -1084,10 +1087,10 @@ export function HardwareGlyph({
             {/* Top anodized bevel */}
             <path d="M9 12 L13 8.5 H41 L45 12 Z" fill="#64748b" stroke="#475569" strokeWidth="0.6" />
             {/* Main projector chassis */}
-            <rect x="7" y="12" width="40" height="24" rx="4.2" fill="url(#hgProjBody)" stroke="#64748b" strokeWidth="0.85" />
+            <rect x="7" y="12" width="40" height="24" rx="4.2" fill={`url(#${gid("hgProjBody")})`} stroke="#64748b" strokeWidth="0.85" />
             {/* Left recessed dark optical lens assembly */}
             <circle cx="20.5" cy="24" r="8.2" fill="#090d16" stroke="#94a3b8" strokeWidth="0.9" />
-            <circle cx="20.5" cy="24" r="5.6" fill="url(#hgProjLens)" />
+            <circle cx="20.5" cy="24" r="5.6" fill={`url(#${gid("hgProjLens")})`} />
             <circle cx="18.6" cy="21.8" r="1.5" fill="#bae6fd" opacity="0.85" />
             <circle cx="22.4" cy="26" r="0.8" fill="#a855f7" opacity="0.7" />
             {/* Right front acoustic grille + ToF focus sensor */}
@@ -1120,13 +1123,13 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 44 48" className="h-10 w-9 drop-shadow-[0_3px_6px_rgba(15,23,42,0.22)]">
             <defs>
-              <linearGradient id="hgSpkBody" x1="0" y1="0" x2="1" y2="0">
+              <linearGradient id={gid("hgSpkBody")} x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0%" stopColor="#27303f" />
                 <stop offset="45%" stopColor="#161b24" />
                 <stop offset="100%" stopColor="#0b0e14" />
               </linearGradient>
             </defs>
-            <rect x="11.5" y="6.5" width="21" height="35" rx="4.8" fill="url(#hgSpkBody)" stroke="#475569" strokeWidth="0.9" />
+            <rect x="11.5" y="6.5" width="21" height="35" rx="4.8" fill={`url(#${gid("hgSpkBody")})`} stroke="#475569" strokeWidth="0.9" />
             {/* Iconic top cyan/blue glowing LED strip */}
             <rect x="14.5" y="9" width="15" height="2.2" rx="1.1" fill="#38bdf8" />
             {/* Fine acoustic perforation pattern */}
@@ -1141,13 +1144,13 @@ export function HardwareGlyph({
         return (
           <svg viewBox="0 0 48 48" className="h-10 w-10 drop-shadow-[0_3px_6px_rgba(245,158,11,0.18)]">
             <defs>
-              <radialGradient id="hgLampGlow" cx="50%" cy="50%" r="50%">
+              <radialGradient id={gid("hgLampGlow")} cx="50%" cy="50%" r="50%">
                 <stop offset="0%" stopColor="#fef3c7" />
                 <stop offset="65%" stopColor="#ffffff" />
                 <stop offset="100%" stopColor="#e2e8f0" />
               </radialGradient>
             </defs>
-            <circle cx="24" cy="24" r="17" fill="url(#hgLampGlow)" stroke="#cbd5e1" strokeWidth="1.2" />
+            <circle cx="24" cy="24" r="17" fill={`url(#${gid("hgLampGlow")})`} stroke="#cbd5e1" strokeWidth="1.2" />
             <circle cx="24" cy="24" r="11" fill="none" stroke="#f59e0b" strokeWidth="1.2" opacity="0.45" />
             <circle cx="24" cy="24" r="4.5" fill="#fbbf24" opacity="0.35" />
           </svg>

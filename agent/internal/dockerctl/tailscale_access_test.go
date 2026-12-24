@@ -86,15 +86,15 @@ func TestParseTailscaleStatusJSONWithSiteExtended(t *testing.T) {
 		byHost[p.HostName] = i
 	}
 	lanPeer := ts.Peers[byHost["lan-laptop"]]
-	if lanPeer.LinkType != "lan-direct" || lanPeer.RxBytes != 123456 || lanPeer.TxBytes != 654321 || lanPeer.CurAddr != "192.0.2.42:41641" {
+	if lanPeer.LinkType != "lan-direct" || lanPeer.RxBytes != 123456 || lanPeer.TxBytes != 654321 || lanPeer.CurAddr != "192.0.2.42:41641" || lanPeer.Relay != "" || lanPeer.HomeRelay != "hkg" {
 		t.Fatalf("unexpected lanPeer: %+v", lanPeer)
 	}
 	wanPeer := ts.Peers[byHost["wan-phone"]]
-	if wanPeer.LinkType != "wan-direct" || wanPeer.IsDerpNode {
+	if wanPeer.LinkType != "wan-direct" || wanPeer.IsDerpNode || wanPeer.Relay != "" || wanPeer.HomeRelay != "sin" {
 		t.Fatalf("unexpected wanPeer: %+v", wanPeer)
 	}
 	derpPeer := ts.Peers[byHost["custom-relay-1"]]
-	if derpPeer.LinkType != "derp" || !derpPeer.IsDerpNode {
+	if derpPeer.LinkType != "derp" || !derpPeer.IsDerpNode || derpPeer.Relay != "custom" || derpPeer.HomeRelay != "custom" {
 		t.Fatalf("unexpected derpPeer: %+v", derpPeer)
 	}
 	offIdx, hasTablet := byHost["tablet-air"]
@@ -163,8 +163,32 @@ func TestParseTailscaleNetcheckJSONAndMasking(t *testing.T) {
 	if nc.Regions[2].ID != 20 || nc.Regions[2].Name != "香港" || nc.Regions[2].Custom {
 		t.Fatalf("unexpected public region 20: %+v", nc.Regions[2])
 	}
-	if nc.Regions[3].ID != 26 || nc.Regions[3].Name != "东京" {
+	if nc.Regions[3].ID != 26 || nc.Regions[3].Name != "纽伦堡" {
 		t.Fatalf("unexpected public region 26: %+v", nc.Regions[3])
+	}
+	if nc.Regions[4].ID != 13 || nc.Regions[4].Name != "丹佛" {
+		t.Fatalf("unexpected public region 13: %+v", nc.Regions[4])
+	}
+
+	// Verify live derp-map parsing, override precedence, lock status, and subnet prefs.
+	derpMapRaw := []byte(`{"Regions":{"6":{"RegionID":6,"RegionCode":"bom","RegionName":"Mumbai"},"26":{"RegionID":26,"RegionCode":"nue","RegionName":"Nuremberg"},"27":{"RegionID":27,"RegionCode":"iad","RegionName":"Ashburn"},"901":{"RegionID":901,"RegionCode":"edge","RegionName":"Cloud Edge"}}}`)
+	dm := ParseTailscaleDerpMapJSON(derpMapRaw)
+	if dm["6"] != "孟买" || dm["26"] != "纽伦堡" || dm["27"] != "阿什本" || dm["901"] != "Cloud Edge" {
+		t.Fatalf("unexpected parsed derp-map: %+v", dm)
+	}
+	merged := MergeDerpRegionNames(dm, map[string]string{"901": "自建节点 A"})
+	if merged["901"] != "自建节点 A" || merged["26"] != "纽伦堡" {
+		t.Fatalf("unexpected merged derp names: %+v", merged)
+	}
+	lk, ok := ParseTailscaleLockStatusJSON([]byte(`{"Enabled":true,"NodeKeySigned":true,"TrustedKeys":[{},{},{}],"FilteredPeers":[]}`))
+	if !ok || !lk.Known || !lk.Enabled || !lk.NodeKeySigned || lk.TrustedKeys != 3 || lk.FilteredPeers != 0 {
+		t.Fatalf("unexpected lock status: %+v", lk)
+	}
+	if sub, ok := ParseTailscaleSubnetPrefsJSON([]byte(`{"AdvertiseRoutes":null,"RouteAll":false}`)); !ok || sub {
+		t.Fatalf("expected subnetRouting=false, got (%v,%v)", sub, ok)
+	}
+	if sub, ok := ParseTailscaleSubnetPrefsJSON([]byte(`{"AdvertiseRoutes":["192.0.2.0/24"]}`)); !ok || !sub {
+		t.Fatalf("expected subnetRouting=true, got (%v,%v)", sub, ok)
 	}
 
 	// Symmetric NAT & unknown NAT checks
@@ -259,6 +283,11 @@ func TestParseCaddyfileAccessRoutesSecretSafe(t *testing.T) {
 		}
 	}
 
+	@appauth host app.lab.example.com
+	handle @appauth {
+		reverse_proxy native-app:5666
+	}
+
 	@vpnonly host vpn.lab.example.com
 	handle @vpnonly {
 		@ts remote_ip 100.64.0.0/10
@@ -275,15 +304,18 @@ http://192.0.2.10 {
 }
 `
 	routes := ParseCaddyfileAccessRoutes(caddy)
-	if len(routes) != 4 {
-		t.Fatalf("expected 4 host routes (skipping IP redirect), got %+v", routes)
+	if len(routes) != 5 {
+		t.Fatalf("expected 5 host routes (skipping IP redirect), got %+v", routes)
 	}
 	byHost := map[string]int{}
 	for i, r := range routes {
 		byHost[r.Host] = i
 	}
-	if r := routes[byHost["auth.lab.example.com"]]; r.Auth != "public" || r.Upstream != "authelia:9091" {
+	if r := routes[byHost["auth.lab.example.com"]]; r.Auth != "sso-portal" || r.Upstream != "authelia:9091" {
 		t.Fatalf("unexpected auth route: %+v", r)
+	}
+	if r := routes[byHost["app.lab.example.com"]]; r.Auth != "app-auth" || r.Upstream != "native-app:5666" {
+		t.Fatalf("unexpected app-auth route: %+v", r)
 	}
 	if r := routes[byHost["files.lab.example.com"]]; r.Auth != "mixed" || r.Scope != "/d/*" || r.Upstream != "openlist:5244" {
 		t.Fatalf("unexpected mixed route: %+v", r)

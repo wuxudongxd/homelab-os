@@ -489,9 +489,9 @@ test("Beelink EQ13 digital twin projection, honesty, and switching guarantees", 
     const modemHtml = renderToStaticMarkup(
       createElement(glyphMod.HardwareGlyph, { kind: "modem-ont", size: "md" }),
     );
-    assert.match(modemHtml, /id="hgOntTop"/);
+    assert.match(modemHtml, /id="[^"]*hgOntTop"/);
     assert.match(modemHtml, /fill="#16a34a"/);
     assert.match(modemHtml, /stroke="#eab308"/);
-    assert.equal(modemHtml.match(/fill="url\(#hgOntPaddle\)"/g)?.length, 2);
+    assert.equal(modemHtml.match(/fill="url\(#[^"]*hgOntPaddle\)"/g)?.length, 2);
   });
 });

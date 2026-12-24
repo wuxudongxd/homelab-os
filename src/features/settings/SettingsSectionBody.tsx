@@ -448,7 +448,9 @@ export function SettingsSectionBody({
           <div className="grid grid-cols-1 gap-x-8 gap-y-2.5 py-1 text-[length:var(--u5-fs-sm)] sm:grid-cols-2">
             <div className="flex justify-between">
               <span className="text-[var(--u5-ink-3)]">{tr("运营商线路")}</span>
-              <span className="font-medium text-[var(--u5-ink)]">{snap.router.ispDisplay || snap.router.ispName || "—"}</span>
+              <span className="font-medium text-[var(--u5-ink)]">
+                {snap.router.modemLabel || snap.router.ispDisplay || snap.router.ispName || "—"}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-[var(--u5-ink-3)]">{isDhcpWan ? tr("WAN IPv4") : tr("公网 IPv4")}</span>
@@ -456,7 +458,9 @@ export function SettingsSectionBody({
             </div>
             <div className="flex flex-col justify-between gap-1 [overflow-wrap:anywhere] md:flex-row">
               <span className="text-[var(--u5-ink-3)]">{tr("IPv6 前缀")}</span>
-              <span className="u5-mono font-medium text-[var(--u5-ink)]">{snap.router.wanAddress?.ipv6Prefix || "—"}</span>
+              <span className="u5-mono font-medium text-[var(--u5-ink)]">
+                {snap.router.wanAddress?.ipv6Prefix || snap.gatewayRouter?.wanIpv6 || "—"}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-[var(--u5-ink-3)]">{isDhcpWan ? tr("接入状态") : tr("当前拨号状态")}</span>
@@ -520,7 +524,9 @@ export function SettingsSectionBody({
   if (active === "ddns") {
     return (
       <div className="flex flex-col gap-6">
-        {caps.gatewayExposure && <ExposurePanel />}
+        {caps.gatewayExposure && (
+          <ExposurePanel dualNode={fnos} wanIsPrivate={Boolean(snap.gatewayRouter?.wanIsPrivate)} />
+        )}
         {onOpenNetworkAccess && (
           <section className="u5-m-card flex flex-wrap items-center justify-between gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-0 lg:pt-5 lg:!shadow-none">
             <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">

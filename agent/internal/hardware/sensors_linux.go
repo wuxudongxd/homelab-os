@@ -261,19 +261,40 @@ func HasAnyFanHwmon(hwmonRoot string) bool {
 }
 
 // ReadRAPLPackageUJ reads Intel RAPL package-0 energy counter in microjoules.
+// When reading from default /sys inside containers where OCI maskedPaths hides
+// /sys/devices/virtual/powercap, it checks HOMELAB_POWERCAP_DIR and /host-powercap first.
 func ReadRAPLPackageUJ(sysRoot string) (uint64, bool) {
+	candidates := make([]string, 0, 6)
+	if sysRoot == "" || sysRoot == "/sys" {
+		if customDir := strings.TrimSpace(os.Getenv("HOMELAB_POWERCAP_DIR")); customDir != "" {
+			candidates = append(candidates,
+				filepath.Join(customDir, "intel-rapl", "intel-rapl:0", "energy_uj"),
+				filepath.Join(customDir, "intel-rapl:0", "energy_uj"),
+			)
+		}
+		candidates = append(candidates,
+			"/host-powercap/intel-rapl/intel-rapl:0/energy_uj",
+			"/host-powercap/intel-rapl:0/energy_uj",
+		)
+	}
 	if sysRoot == "" {
 		sysRoot = "/sys"
 	}
-	raw := ReadTrim(filepath.Join(sysRoot, "class", "powercap", "intel-rapl:0", "energy_uj"))
-	if raw == "" {
-		return 0, false
+	candidates = append(candidates,
+		filepath.Join(sysRoot, "class", "powercap", "intel-rapl:0", "energy_uj"),
+		filepath.Join(sysRoot, "devices", "virtual", "powercap", "intel-rapl", "intel-rapl:0", "energy_uj"),
+	)
+	for _, p := range candidates {
+		raw := ReadTrim(p)
+		if raw == "" {
+			continue
+		}
+		uj, err := strconv.ParseUint(raw, 10, 64)
+		if err == nil {
+			return uj, true
+		}
 	}
-	uj, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return uj, true
+	return 0, false
 }
 
 func readWiFiTempAt(sysRoot string) *float64 {

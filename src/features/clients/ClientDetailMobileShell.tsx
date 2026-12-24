@@ -11,6 +11,7 @@ import {
 } from "../../components/v5/KubaiIcons";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import { hasDevicePolicyRules, resolveCapabilities } from "../../engine/capabilities";
+import { isInfrastructureClient } from "../../lib/clientGuards";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
 import { ConnectivityDiagnoser } from "../../components/control/ConnectivityDiagnoser";
 import type { ClientModalTab } from "../../components/v5/ClientDetailLogsPanel";
@@ -67,7 +68,8 @@ export function ClientDetailMobileShell({
   const caps = resolveCapabilities(snap);
   const canWriteStaticIp = caps.staticDhcpWrite;
   const supportsDeviceRules = hasDevicePolicyRules(caps);
-  const showPolicyBtn = supportsDeviceRules || caps.devicePause;
+  const infraDevice = isInfrastructureClient(client, snap);
+  const showPolicyBtn = !infraDevice && (supportsDeviceRules || caps.devicePause);
   const actionCols = 1 + (canWriteStaticIp ? 1 : 0) + (showPolicyBtn ? 1 : 0);
   const actionGridCls =
     actionCols === 3 ? "grid-cols-3" : actionCols === 2 ? "grid-cols-2" : "grid-cols-1";
@@ -253,7 +255,7 @@ export function ClientDetailMobileShell({
             { id: "overview", label: tr("概览") },
             { id: "timeline", label: tr("访问") },
             { id: "events", label: tr("日志") },
-            { id: "live", label: "DNS" },
+            { id: "live", label: caps.dnsQueryStream ? "DNS" : tr("连接") },
           ]}
         />
         {modalTab !== "live" && (

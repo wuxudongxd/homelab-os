@@ -104,6 +104,19 @@ func describeUSB(path string, bus int, devPath string) model.USBDevice {
 	return d
 }
 
+func isInternalUSBDevice(d model.USBDevice, sysPath string) bool {
+	if d.DeviceClass == "bluetooth" {
+		return true
+	}
+	if strings.EqualFold(d.VendorID, "8087") && strings.EqualFold(d.ProductID, "0026") {
+		return true
+	}
+	if sysPath != "" && strings.EqualFold(ReadAttr(sysPath+"/removable"), "fixed") {
+		return true
+	}
+	return false
+}
+
 func (c *IOCollector) usb(out *model.HardwareIOTelemetry, now time.Time, next map[string]diskSample) {
 	base := c.root + "/bus/usb/devices/"
 	entries, err := os.ReadDir(base)
@@ -121,8 +134,9 @@ func (c *IOCollector) usb(out *model.HardwareIOTelemetry, now time.Time, next ma
 	// Reuse descriptors only while the kernel's device number is unchanged.
 	// A storage interface may appear before its SCSI disk is ready.
 	type attached struct {
-		device model.USBDevice
-		path   string
+		device   model.USBDevice
+		path     string
+		internal bool
 	}
 	var all []attached
 	for _, entry := range entries {
@@ -151,45 +165,52 @@ func (c *IOCollector) usb(out *model.HardwareIOTelemetry, now time.Time, next ma
 		if d.BlockDevice != "" {
 			d.ReadMBs, d.WriteMBs = c.diskRates(d.BlockDevice, key+"/"+d.BlockDevice, now, next)
 		}
+		internal := isInternalUSBDevice(d, path)
 		// A downstream hub shares one physical connector with all its children.
 		root, _, _ := strings.Cut(name, ".")
-		if label := c.slots[root]; label != "" && (name != root || strings.HasPrefix(label, "USB 3") == (d.SpeedMbps >= 5000)) {
-			slots[root] = label
+		if !internal {
+			if label := c.slots[root]; label != "" && (name != root || strings.HasPrefix(label, "USB 3") == (d.SpeedMbps >= 5000)) {
+				slots[root] = label
+			}
 		}
-		all = append(all, attached{d, root})
+		all = append(all, attached{device: d, path: root, internal: internal})
 	}
+	externalDevices := make([]model.USBDevice, 0, len(all))
 	for _, item := range all {
 		d := item.device
-		if slots[item.path] == "" && d.SpeedMbps > 0 {
-			group := out.USB2Slots
-			if d.SpeedMbps >= 5000 {
-				group = out.USB3Slots
-			}
-			for _, slot := range group {
-				taken := false
-				for _, label := range slots {
-					if slot.PortLabel == label {
-						taken = true
+		if !item.internal {
+			if slots[item.path] == "" && d.SpeedMbps > 0 {
+				group := out.USB2Slots
+				if d.SpeedMbps >= 5000 {
+					group = out.USB3Slots
+				}
+				for _, slot := range group {
+					taken := false
+					for _, label := range slots {
+						if slot.PortLabel == label {
+							taken = true
+							break
+						}
+					}
+					if !taken {
+						slots[item.path] = slot.PortLabel
 						break
 					}
 				}
-				if !taken {
-					slots[item.path] = slot.PortLabel
-					break
+			}
+			d.PortLabel = slots[item.path]
+			for _, group := range []*[2]model.USBSlot{&out.USB2Slots, &out.USB3Slots} {
+				for i, s := range group {
+					if s.PortLabel == d.PortLabel {
+						group[i].State = "connected"
+					}
 				}
 			}
-		}
-		d.PortLabel = slots[item.path]
-		for _, group := range []*[2]model.USBSlot{&out.USB2Slots, &out.USB3Slots} {
-			for i, s := range group {
-				if s.PortLabel == d.PortLabel {
-					group[i].State = "connected"
-				}
-			}
+			externalDevices = append(externalDevices, d)
 		}
 		out.USBDevices = append(out.USBDevices, d)
 	}
-	out.USBSlots = buildDynamicUSBSlots(out.USB2Slots, out.USB3Slots, out.USBDevices)
+	out.USBSlots = buildDynamicUSBSlots(out.USB2Slots, out.USB3Slots, externalDevices)
 	c.devices, c.slots = devices, slots
 }
 

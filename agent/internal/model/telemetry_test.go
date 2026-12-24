@@ -50,8 +50,8 @@ func TestGatewayRouterAndAdditiveContracts(t *testing.T) {
 	if got := reflect.TypeOf(GatewayRouterPort{}).NumField(); got != 7 {
 		t.Fatalf("GatewayRouterPort field count = %d, want 7", got)
 	}
-	if got := reflect.TypeOf(GatewayRouterTelemetry{}).NumField(); got != 45 {
-		t.Fatalf("GatewayRouterTelemetry field count = %d, want 45", got)
+	if got := reflect.TypeOf(GatewayRouterTelemetry{}).NumField(); got != 46 {
+		t.Fatalf("GatewayRouterTelemetry field count = %d, want 46", got)
 	}
 	if got := reflect.TypeOf(PlatformCapabilities{}).NumField(); got != 53 {
 		t.Fatalf("PlatformCapabilities field count = %d, want 53", got)
@@ -59,6 +59,8 @@ func TestGatewayRouterAndAdditiveContracts(t *testing.T) {
 
 	speed := 2500
 	scanAvail := false
+	dmzOff := false
+	wanPriv := true
 	snap := TelemetrySnapshot{
 		PlatformMode: "fnos-linux",
 		GatewayRouter: &GatewayRouterTelemetry{
@@ -68,6 +70,8 @@ func TestGatewayRouterAndAdditiveContracts(t *testing.T) {
 			Online:        true,
 			Authenticated: true,
 			AuthState:     "ok",
+			DMZEnabled:    &dmzOff,
+			WanIsPrivate:  &wanPriv,
 			Ports: []GatewayRouterPort{
 				{Index: 4, Label: "4(2.5G)", Role: "lan", MaxSpeedMbps: 2500, SpeedMbps: &speed, LinkUp: true, PeerName: "EQ13"},
 			},

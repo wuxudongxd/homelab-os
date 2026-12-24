@@ -275,7 +275,7 @@ export function EQ13TrendStrip({ initialPoints }: { initialPoints?: HardwareHist
         title={tr("磁盘 I/O")}
         current={
           diskR.latest !== undefined || diskW.latest !== undefined
-            ? `R ${fmtIo(diskR.latest)} / W ${fmtIo(diskW.latest)}`
+            ? `R ${fmtIo(diskR.latest)} / W ${fmtIo(diskW.latest)} MB/s`
             : "—"
         }
         peakLabel={diskPeak !== undefined ? `${tr("峰值")} ${fmtIo(diskPeak)} MB/s` : "MB/s"}

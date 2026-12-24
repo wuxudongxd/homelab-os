@@ -1,6 +1,11 @@
 package miwifi
 
 import (
+	"encoding/json"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"homelab-agent/internal/config"
@@ -72,8 +77,10 @@ func TestBuildGatewayRouterTelemetryHonestyAndPortCorrelation(t *testing.T) {
 			{MAC: "02:00:00:00:01:04", Online: false, Band: "2.4g"},
 		},
 		PortForwards: []PortForwardRule{{Name: "Rule1"}},
+		DMZKnown:     true,
+		DMZEnabled:   false,
 		UPnP:         UPnPInfo{Known: true, Enabled: true},
-		QoS:          QoSInfo{Enabled: false},
+		QoS:          QoSInfo{Known: true, Enabled: false},
 		MLOSupport:   true,
 	}
 
@@ -93,8 +100,42 @@ func TestBuildGatewayRouterTelemetryHonestyAndPortCorrelation(t *testing.T) {
 	if got.WANDownMbps == nil || *got.WANDownMbps != 10 || got.WANUpMbps == nil || *got.WANUpMbps != 2 {
 		t.Fatalf("unexpected WAN rates: down=%v up=%v", got.WANDownMbps, got.WANUpMbps)
 	}
-	if got.WiFiClients != 2 || got.WiredClients != 1 || got.PortForwards != 1 || !got.UPnPEnabled || !got.MLOSupport {
+	if got.WiFiClients != 2 || got.WiredClients != 1 || got.PortForwards != 1 || !got.MLOSupport {
 		t.Fatalf("unexpected counts/flags: %+v", got)
+	}
+	if got.DMZEnabled == nil || *got.DMZEnabled {
+		t.Fatalf("expected known DMZEnabled=false, got %v", got.DMZEnabled)
+	}
+	if got.UPnPEnabled == nil || !*got.UPnPEnabled {
+		t.Fatalf("expected known UPnPEnabled=true, got %v", got.UPnPEnabled)
+	}
+	if got.QoSEnabled == nil || *got.QoSEnabled {
+		t.Fatalf("expected known QoSEnabled=false, got %v", got.QoSEnabled)
+	}
+	if got.WanIsPrivate == nil || *got.WanIsPrivate {
+		t.Fatalf("expected WanIsPrivate=false for public RFC5737 test IP, got %v", got.WanIsPrivate)
+	}
+	rawJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal GatewayRouterTelemetry: %v", err)
+	}
+	js := string(rawJSON)
+	for _, wantKey := range []string{`"dmzEnabled":false`, `"upnpEnabled":true`, `"qosEnabled":false`, `"wanIsPrivate":false`} {
+		if !strings.Contains(js, wantKey) {
+			t.Fatalf("expected %s in serialized JSON, got %s", wantKey, js)
+		}
+	}
+	// RFC1918 and RFC6598 CGNAT WAN IPs must set WanIsPrivate=true.
+	for _, octets := range [][4]byte{{10, 0, 0, 2}, {172, 16, 0, 2}, {192, 168, 1, 2}, {100, 64, 0, 2}} {
+		privIP := netip.AddrFrom4(octets).String()
+		snapPriv := snap
+		wCopy := *snap.WAN
+		wCopy.IPv4 = privIP
+		snapPriv.WAN = &wCopy
+		gotPriv := BuildGatewayRouterTelemetry(snapPriv, site, 2500)
+		if gotPriv.WanIsPrivate == nil || !*gotPriv.WanIsPrivate {
+			t.Fatalf("expected WanIsPrivate=true for %s, got %v", privIP, gotPriv.WanIsPrivate)
+		}
 	}
 	if len(got.Ports) != 4 {
 		t.Fatalf("expected 4 ports, got %d", len(got.Ports))
@@ -113,6 +154,9 @@ func TestBuildGatewayRouterTelemetryHonestyAndPortCorrelation(t *testing.T) {
 	}, site, 0)
 	if degraded == nil || !degraded.Degraded || degraded.Authenticated || degraded.AuthState != "unconfigured" {
 		t.Fatalf("unexpected degraded telemetry: %+v", degraded)
+	}
+	if degraded.DMZEnabled != nil || degraded.UPnPEnabled != nil || degraded.QoSEnabled != nil || degraded.WanIsPrivate != nil {
+		t.Fatalf("unknown flags must stay nil in degraded telemetry: %+v", degraded)
 	}
 }
 
@@ -196,5 +240,94 @@ func TestBuildClientsAndRadiosFusion(t *testing.T) {
 	}
 	if radios[1].FreqGHz != "5.200 GHz" || radios[1].TxPowerMode != "max" || radios[1].TxPowerDbm != 0 {
 		t.Fatalf("unexpected 5G radio: %+v", radios[1])
+	}
+}
+
+func TestResolveHostUplinkSpeedBehindOVSAndHAAndOfflineClients(t *testing.T) {
+	// 1. OVS bridge has no readable speed while physical UPLINK port reports 2500.
+	sysDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(sysDir, "enp2s0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sysDir, "enp2s0", "speed"), []byte("2500\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sysDir, "enp1s0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sysDir, "enp1s0", "speed"), []byte("-1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	siteOVS := &config.SiteConfig{
+		PlatformMode: "fnos-linux",
+		LANInterface: "enp2s0-ovs",
+		PhysicalPorts: []config.PhysicalPortConfig{
+			{ID: "enp1s0", Role: "LAN"},
+			{ID: "enp2s0", Role: "UPLINK"},
+		},
+	}
+	if got := resolveHostUplinkSpeedFrom(sysDir, siteOVS); got != 2500 {
+		t.Fatalf("expected 2500 via UPLINK physical NIC, got %d", got)
+	}
+	// Even without PhysicalPorts, -ovs suffix fallback must find enp2s0.
+	siteSuffixOnly := &config.SiteConfig{
+		PlatformMode: "fnos-linux",
+		LANInterface: "enp2s0-ovs",
+	}
+	if got := resolveHostUplinkSpeedFrom(sysDir, siteSuffixOnly); got != 2500 {
+		t.Fatalf("expected 2500 via -ovs suffix strip fallback, got %d", got)
+	}
+
+	// 2. HA _miap suffix matching, guest SSID non-overwrite, online 2.4g -> wl1 fallback, offline iface omitted.
+	site := &config.SiteConfig{
+		PlatformMode: "fnos-linux",
+		LANInterface: "enp2s0-ovs",
+		APNodes:      []config.APNode{{ID: "router-main", Name: "Main Router"}},
+	}
+	site.Normalize()
+	snap := Snapshot{
+		Radios: []RouterRadio{
+			{Iface: "wl1", SSID: "Lab24", Band: "2.4 GHz", Enabled: true, Channel: 6, WidthMHz: 20},
+			{Iface: "wl0", SSID: "Lab5G", Band: "5 GHz", Enabled: true, Channel: 40, WidthMHz: 80},
+			{Iface: "wl14", SSID: "LabGuest", Band: "2.4 GHz", Enabled: false, IsGuest: true},
+		},
+		Clients: []RouterClient{
+			{
+				MAC:        "02:00:00:00:03:01",
+				IP:         "192.0.2.60",
+				Name:       "lumi-acpartner-mcn02_miapA1B2",
+				OriginName: "lumi-acpartner-mcn02_miapA1B2",
+				Online:     true,
+				Band:       "2.4g",
+				WANAllowed: true,
+			},
+			{
+				MAC:        "02:00:00:00:03:02",
+				IP:         "",
+				Name:       "OfflineWatch",
+				Online:     false,
+				Band:       "",
+				WANAllowed: true,
+			},
+		},
+	}
+	haLabels := map[string]insights.HADeviceLabel{
+		"900010": {Name: "AC Companion", Room: "Zone-C", Model: "lumi.acpartner.mcn02"},
+	}
+	clients := BuildClientTelemetries(snap, site, haLabels)
+	if len(clients) != 2 {
+		t.Fatalf("expected 2 clients, got %d", len(clients))
+	}
+	ac := clients[0]
+	if ac.HAName != "AC Companion" || ac.HARoom != "Zone-C" {
+		t.Fatalf("expected _miap suffix HA match, got %+v", ac)
+	}
+	if ac.Interface != "wl1" || ac.SSID != "Lab24" {
+		t.Fatalf("expected 2.4g fallback iface=wl1 and non-guest SSID=Lab24, got iface=%q ssid=%q", ac.Interface, ac.SSID)
+	}
+	off := clients[1]
+	if off.Online || off.Interface != "" || off.Band != "" || off.SSID != "" {
+		t.Fatalf("offline client must not fabricate iface/band/ssid, got %+v", off)
 	}
 }

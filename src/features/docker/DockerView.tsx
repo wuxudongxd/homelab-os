@@ -48,9 +48,18 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
     return () => window.clearTimeout(t);
   }, [armedStopId]);
 
-  const runningCount = docker.filter((c) => c.status === "running").length;
-  const totalCpu = docker.reduce((s, c) => s + (c.cpuPct || 0), 0);
-  const totalMemMb = docker.reduce((s, c) => s + (c.memMb || 0), 0);
+  const running = docker.filter((c) => c.status === "running");
+  const runningCount = running.length;
+  const hasCpuStats = running.some((c) => typeof c.cpuPct === "number" && Number.isFinite(c.cpuPct));
+  const hasMemStats = running.some((c) => typeof c.memMb === "number" && Number.isFinite(c.memMb) && c.memMb > 0);
+  const totalCpu = running.reduce(
+    (s, c) => s + (typeof c.cpuPct === "number" && Number.isFinite(c.cpuPct) ? c.cpuPct : 0),
+    0,
+  );
+  const totalMemMb = running.reduce(
+    (s, c) => s + (typeof c.memMb === "number" && Number.isFinite(c.memMb) ? c.memMb : 0),
+    0,
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -126,10 +135,17 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
             {tr("{0}/{1} 运行中", runningCount, docker.length)}
           </span>
           <span className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-            CPU {totalCpu.toFixed(1)}%
+            CPU {hasCpuStats ? `${totalCpu.toFixed(1)}%` : "—"}
           </span>
           <span className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-            {tr("内存 {0}", totalMemMb >= 1024 ? `${(totalMemMb / 1024).toFixed(2)} GB` : `${Math.round(totalMemMb)} MB`)}
+            {tr(
+              "内存 {0}",
+              hasMemStats
+                ? totalMemMb >= 1024
+                  ? `${(totalMemMb / 1024).toFixed(2)} GB`
+                  : `${Math.round(totalMemMb)} MB`
+                : "—",
+            )}
           </span>
         </div>
 

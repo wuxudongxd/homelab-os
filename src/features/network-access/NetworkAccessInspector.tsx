@@ -16,6 +16,7 @@ import {
 interface NetworkAccessInspectorProps {
   snap: NetworkSnapshot;
   access: NetworkAccessPayload;
+  loaded: boolean;
   target: NetworkAccessInspectTarget;
   onSwitchInspect: (target: NetworkAccessInspectTarget) => void;
   onClose: () => void;
@@ -34,6 +35,7 @@ function inspectorHeaderTitle(target: NetworkAccessInspectTarget): string {
 export function NetworkAccessInspector({
   snap,
   access,
+  loaded,
   target,
   onSwitchInspect,
   onClose,
@@ -58,14 +60,19 @@ export function NetworkAccessInspector({
 
       <div className="na-insp-body u5-pane-scroll">
         {target === "tailscale" && (
-          <TailscaleInspectorPanel access={access} onSwitchInspect={onSwitchInspect} />
+          <TailscaleInspectorPanel
+            access={access}
+            loaded={loaded}
+            onSwitchInspect={onSwitchInspect}
+          />
         )}
-        {target === "derp" && <DerpInspectorPanel access={access} />}
-        {target === "gateway" && <GatewayInspectorPanel access={access} />}
+        {target === "derp" && <DerpInspectorPanel access={access} loaded={loaded} />}
+        {target === "gateway" && <GatewayInspectorPanel access={access} loaded={loaded} />}
         {target === "router" && (
           <RouterInspectorPanel
             snap={snap}
             access={access}
+            loaded={loaded}
             onOpenHardware={onOpenHardware}
           />
         )}

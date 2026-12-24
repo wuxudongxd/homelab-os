@@ -163,8 +163,8 @@ func isAllowedBackupStateFile(name string) bool {
 	}
 	switch low {
 	case "site.json", "aliases.json", "client-models.json", "bluetooth-aliases.json",
-		"floorplan-pins.json", "floorplan-config.json", "wan-health.json",
-		"wan-traffic-24h.json", "rate-cache.json", "port-history.json",
+		"floorplan-pins.json", "floorplan-config.json", "floorplan-layout.json", "wan-health.json",
+		"wan-traffic-24h.json", "rate-cache.json", "port-history.json", "hardware-history.json",
 		"radio-history.json", "autopilot.json", "control-devices.json",
 		"usage-cache.json", "speed-history.json", "homelab.db":
 		return true
@@ -188,9 +188,11 @@ var (
 	yamlValueLine  = regexp.MustCompile(`^(\s*(?:-\s+)?['"]?([A-Za-z0-9_.-]+)['"]?\s*:\s+)\S.*$`)
 	yamlListKey    = regexp.MustCompile(`^\s*(?:-\s+)?['"]?([A-Za-z0-9_.-]+)['"]?\s*:\s*(?:#.*)?$`)
 	yamlListItem   = regexp.MustCompile(`^(\s*-\s*)\S`)
-	caddyAuthBlock = regexp.MustCompile(`^\s*(?:basic_auth|basicauth)\b.*\{\s*$`)
-	caddyDNSLine   = regexp.MustCompile(`^(\s*(?:acme_dns|dns)\s+\S+\s+)(\S.*)$`)
-	bareValueLine  = regexp.MustCompile(`^(\s*([A-Za-z0-9_.-]+)\s+)(\S.*)$`)
+	caddyAuthBlock        = regexp.MustCompile(`^\s*(?:basic_auth|basicauth)\b.*\{\s*$`)
+	caddyDNSLine          = regexp.MustCompile(`^(\s*(?:acme_dns|dns)\s+\S+\s+)(\S.*)$`)
+	caddySecretHeaderLine = regexp.MustCompile(`(?i)^(\s*(?:header_up|header_down|header|request_header)\s+(?:@\S+\s+)?[+-]?(?:cookie|set-cookie|authorization|proxy-authorization|x-token|x-api-key|x-session-id|x-hl-proxy)\s+)(\S.*)$`)
+	caddyRespondSecret    = regexp.MustCompile(`(?i)(localStorage\.setItem\(\s*['"][^'"]*(?:token|session|auth|key)[^'"]*['"]\s*,\s*)['"][^'"]*['"]`)
+	bareValueLine         = regexp.MustCompile(`^(\s*([A-Za-z0-9_.-]+)\s+)(\S.*)$`)
 	leadingSpace   = regexp.MustCompile(`^\s*`)
 	inlineSecret   = regexp.MustCompile(`(?i)\b((?:password|passwd|secret|token|psk|uuid|private-key|pre-shared-key)['"]?\s*:\s*)[^,}\s]+`)
 	uciEnabledLine = regexp.MustCompile(`(?m)^\s*option\s+enabled\s+['"]?1['"]?\s*$`)
@@ -261,12 +263,17 @@ func RedactConfig(b []byte) []byte {
 				lines[i] = c[1] + Redacted
 				continue
 			}
+			if c := caddySecretHeaderLine.FindStringSubmatch(line); c != nil && c[2] != "{" {
+				lines[i] = c[1] + Redacted
+				continue
+			}
 			if c := bareValueLine.FindStringSubmatch(line); c != nil && c[3] != "{" && secretKey(c[2]) {
 				lines[i] = c[1] + Redacted
 				continue
 			}
 		}
-		lines[i] = inlineSecret.ReplaceAllString(line, "${1}"+Redacted)
+		redactedLine := inlineSecret.ReplaceAllString(line, "${1}"+Redacted)
+		lines[i] = caddyRespondSecret.ReplaceAllString(redactedLine, "${1}'"+Redacted+"'")
 	}
 	return []byte(strings.Join(lines, "\n"))
 }

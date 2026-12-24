@@ -156,6 +156,7 @@ export interface GatewayRouterTelemetry {
   dmzEnabled?: boolean;
   upnpEnabled?: boolean;
   qosEnabled?: boolean;
+  wanIsPrivate?: boolean;
   ledOn?: boolean;
   guestWifiEnabled?: boolean;
   guestWifiSsid?: string;
@@ -182,6 +183,7 @@ export interface TailscalePeerInfo {
   active?: boolean;
   direct: boolean;
   relay?: string;
+  homeRelay?: string;
   curAddr?: string;
   linkType?: "lan-direct" | "wan-direct" | "derp" | "offline";
   isDerpNode?: boolean;
@@ -228,7 +230,7 @@ export interface CaddyAccessRoute {
   host: string;
   label?: string;
   upstream: string;
-  auth: "sso" | "mixed" | "public" | "tailnet";
+  auth: "sso" | "mixed" | "public" | "tailnet" | "sso-portal" | "app-auth";
   scope?: string;
 }
 
@@ -243,12 +245,22 @@ export interface NetworkAccessArchitecture {
   subnetRouting: boolean;
   publicExposedPorts: number;
   tailnetLock: boolean;
+  tailnetLockSigned?: boolean;
+  tailnetLockTrustedKeys?: number;
+  wanIsPrivate?: boolean;
+  routerPortForwards?: number;
   gatewayModeLabel?: string;
   publicDnsProvider?: string;
   publicDnsDomain?: string;
   publicDnsTarget?: string;
+  inboundRelayContainer?: string;
+  inboundRelayRunning?: boolean;
+  inboundRelayProto?: string;
   relayContainer?: string;
   relayRunning?: boolean;
+  mihomoScope?: "explicit-proxy" | "gateway-transparent";
+  mihomoProxy24hGb?: number;
+  mihomoDirect24hGb?: number;
 }
 
 export type SpatialDeviceKind =
@@ -331,6 +343,7 @@ export interface TlsCertInfo {
   notAfter: number;
   daysLeft: number;
   status: "ok" | "warn" | "expired";
+  orphaned?: boolean;
 }
 
 export interface Authelia24hSummary {
@@ -341,6 +354,9 @@ export interface Authelia24hSummary {
   loginSuccess24h: number;
   loginFailed24h: number;
   blocked24h: number;
+  unauthRedirects24h?: number;
+  lastLoginAt?: number;
+  source?: "sqlite+logs" | "logs";
   updatedAt: number;
 }
 
@@ -1029,6 +1045,9 @@ export interface NetworkSnapshot {
     online: boolean;
     version: string;
     subnet: string;
+    ip?: string;
+    ipv6?: string;
+    magicDnsSuffix?: string;
     selfHostName?: string;
     selfRelay?: string;
     peersOnline?: number;

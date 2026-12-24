@@ -377,7 +377,25 @@ func (a *caddyAccessAcc) applyFields(f []string, depth int, opens bool) {
 	}
 }
 
-func (a *caddyAccessAcc) build() []model.CaddyAccessRoute {
+func isAutheliaUpstream(upstream, autheliaContainer string) bool {
+	upHost := strings.TrimSpace(upstream)
+	if h, _, err := net.SplitHostPort(upHost); err == nil {
+		upHost = h
+	}
+	upHost = strings.ToLower(strings.Trim(upHost, "[]"))
+	if upHost == "" {
+		return false
+	}
+	if upHost == "authelia" || strings.Contains(upHost, "authelia") {
+		return true
+	}
+	if ac := strings.ToLower(strings.TrimSpace(autheliaContainer)); ac != "" && upHost == ac {
+		return true
+	}
+	return false
+}
+
+func (a *caddyAccessAcc) build(autheliaContainer string) []model.CaddyAccessRoute {
 	upstream := a.mainUpstream
 	if upstream == "" {
 		upstream = a.fallbackUpstream
@@ -391,6 +409,8 @@ func (a *caddyAccessAcc) build() []model.CaddyAccessRoute {
 		auth = "mixed"
 	case a.hasAuth:
 		auth = "sso"
+	case isAutheliaUpstream(upstream, autheliaContainer):
+		auth = "sso-portal"
 	case a.hasTailnetOnly:
 		auth = "tailnet"
 	}
@@ -418,12 +438,18 @@ func (a *caddyAccessAcc) build() []model.CaddyAccessRoute {
 }
 
 // ParseCaddyfileAccessRoutes extracts secret-free HTTPS route and auth-policy metadata from a Caddyfile.
-// Classifies each route as "sso", "mixed" (pre-auth bypass + SSO), "tailnet", or "public".
+// Classifies each route as "sso", "mixed", "sso-portal", "app-auth", "tailnet", or "public".
 func ParseCaddyfileAccessRoutes(raw string) []model.CaddyAccessRoute {
+	return ParseCaddyfileAccessRoutesFor(raw, "")
+}
+
+// ParseCaddyfileAccessRoutesFor parses Caddyfile routes with an optional configured Authelia container name.
+func ParseCaddyfileAccessRoutesFor(raw, autheliaContainer string) []model.CaddyAccessRoute {
 	out := make([]model.CaddyAccessRoute, 0)
 	depth := 0
 	inWildcard := false
 	wildcardHasChildren := false
+	wildcardStartIdx := 0
 	matchers := map[string][]string{}
 	pendingMatcher := ""
 	pendingMatcherDepth := 0
@@ -435,9 +461,30 @@ func ParseCaddyfileAccessRoutes(raw string) []model.CaddyAccessRoute {
 		if acc == nil || len(out) >= 200 {
 			return
 		}
-		for _, r := range acc.build() {
+		for _, r := range acc.build(autheliaContainer) {
 			if len(out) < 200 {
 				out = append(out, r)
+			}
+		}
+	}
+
+	finalizeWildcardAuth := func(startIdx int) {
+		if startIdx < 0 || startIdx >= len(out) {
+			return
+		}
+		hasSSO := false
+		for i := startIdx; i < len(out); i++ {
+			if out[i].Auth == "sso" || out[i].Auth == "mixed" || out[i].Auth == "sso-portal" {
+				hasSSO = true
+				break
+			}
+		}
+		if !hasSSO {
+			return
+		}
+		for i := startIdx; i < len(out); i++ {
+			if out[i].Auth == "public" {
+				out[i].Auth = "app-auth"
 			}
 		}
 	}
@@ -480,6 +527,7 @@ func ParseCaddyfileAccessRoutes(raw string) []model.CaddyAccessRoute {
 				top = &caddyAccessAcc{hosts: hosts}
 				inWildcard = isWildcardHosts(hosts)
 				wildcardHasChildren = false
+				wildcardStartIdx = len(out)
 				matchers = map[string][]string{}
 			}
 		} else if top != nil && depth >= 1 {
@@ -527,6 +575,9 @@ func ParseCaddyfileAccessRoutes(raw string) []model.CaddyAccessRoute {
 			if depth == 0 && top != nil {
 				if !inWildcard || !wildcardHasChildren {
 					appendAcc(top)
+				}
+				if inWildcard && wildcardHasChildren {
+					finalizeWildcardAuth(wildcardStartIdx)
 				}
 				top = nil
 				inWildcard = false

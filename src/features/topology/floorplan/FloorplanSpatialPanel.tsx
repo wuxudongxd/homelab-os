@@ -16,6 +16,20 @@ function roomNameOf(roomId: string | undefined, layout: FloorplanLayoutConfig): 
   return layout.rooms.find((r) => r.id === roomId)?.name;
 }
 
+function formatSpatialStateLabel(state: string | undefined, active: boolean): string {
+  const s = (state ?? "").trim().toLowerCase();
+  if (!s) return active ? tr("运行中") : tr("待机");
+  if (s === "playing") return tr("播放中");
+  if (s === "paused") return tr("已暂停");
+  if (s === "idle" || s === "standby") return tr("待机");
+  if (s === "off" || s === "closed") return tr("已关闭");
+  if (s === "on" || s === "running" || s === "active") return tr("运行中");
+  if (s === "heating" || s === "heat") return tr("制热中");
+  if (s === "cooling" || s === "cool") return tr("制冷中");
+  if (s === "auto") return tr("自动");
+  return state!.trim();
+}
+
 function fmtPowerMetrics(dev: SpatialDeviceStatus): string {
   const parts: string[] = [];
   if (typeof dev.powerW === "number" && Number.isFinite(dev.powerW)) parts.push(`${Math.round(dev.powerW)} W`);
@@ -221,7 +235,7 @@ export function FloorplanSpatialPanel({
                             : "text-[var(--u5-ink-3)]"
                       }`}
                     >
-                      {metricsText || (d.active ? d.state || tr("运行中") : tr("待机"))}
+                      {metricsText || formatSpatialStateLabel(d.state, d.active)}
                     </span>
                   </div>
                 );
@@ -247,7 +261,7 @@ export function FloorplanSpatialPanel({
                     </span>
                   </div>
                   <span className={`u5-mono shrink-0 font-medium ${d.active ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink-3)]"}`}>
-                    {d.active ? d.leftTime || d.state || tr("运行中") : tr("待机")}
+                    {d.active ? d.leftTime || formatSpatialStateLabel(d.state, true) : tr("待机")}
                   </span>
                 </div>
               ))}

@@ -152,6 +152,12 @@ func ParseTailscaleStatusJSONWithSite(raw []byte, site *config.SiteConfig) (mode
 		if tx < 0 {
 			tx = 0
 		}
+		linkType := classifyTailscaleLinkType(p.Online, curAddr, site)
+		rawRelay := strings.TrimSpace(p.Relay)
+		activeRelay := ""
+		if linkType == "derp" {
+			activeRelay = rawRelay
+		}
 		peers = append(peers, model.TailscalePeerInfo{
 			HostName:   host,
 			OS:         strings.TrimSpace(p.OS),
@@ -159,9 +165,10 @@ func ParseTailscaleStatusJSONWithSite(raw []byte, site *config.SiteConfig) (mode
 			Online:     p.Online,
 			Active:     p.Active,
 			Direct:     direct,
-			Relay:      strings.TrimSpace(p.Relay),
+			Relay:      activeRelay,
+			HomeRelay:  rawRelay,
 			CurAddr:    curAddr,
-			LinkType:   classifyTailscaleLinkType(p.Online, curAddr, site),
+			LinkType:   linkType,
 			IsDerpNode: isDerp,
 			RxBytes:    rx,
 			TxBytes:    tx,
@@ -196,6 +203,14 @@ func ApplyTailscaleSiteHints(ts *model.TailscaleTelemetry, site *config.SiteConf
 	for i := range ts.Peers {
 		p := &ts.Peers[i]
 		p.LinkType = classifyTailscaleLinkType(p.Online, p.CurAddr, site)
+		if p.HomeRelay == "" && p.Relay != "" {
+			p.HomeRelay = p.Relay
+		}
+		if p.LinkType == "derp" {
+			p.Relay = p.HomeRelay
+		} else {
+			p.Relay = ""
+		}
 		if site != nil {
 			p.IsDerpNode = site.IsDerpPeerName(p.HostName)
 		}

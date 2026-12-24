@@ -99,6 +99,63 @@ function FloorplanEmptyState({
   );
 }
 
+function FloorplanRightColumn({
+  layerMode,
+  spatial,
+  layout,
+  sensors,
+  nowSec,
+  roomCoverage,
+  calMode,
+  calBadgeText,
+  apNodes,
+  radioPerClientRssi,
+  weakClients,
+  onSelectClient,
+}: {
+  layerMode: FloorplanLayerMode;
+  spatial: FloorplanSpatialPayload | null;
+  layout: FloorplanLayoutConfig;
+  sensors: FloorplanPresenceSensor[];
+  nowSec: number;
+  roomCoverage: ReturnType<typeof computeRoomCoverage>;
+  calMode: Parameters<typeof FloorplanCoverageMatrix>[0]["calMode"];
+  calBadgeText: string;
+  apNodes: NetworkSnapshot["apNodes"];
+  radioPerClientRssi: boolean;
+  weakClients: Parameters<typeof FloorplanWeakClientsList>[0]["weakClients"];
+  onSelectClient: (clientId: string) => void;
+}) {
+  return (
+    <div className="space-y-4 lg:col-span-5">
+      {layerMode === "spatial" ? (
+        <>
+          <FloorplanSpatialPanel spatial={spatial} layout={layout} />
+          <FloorplanPresencePanel sensors={sensors} nowSec={nowSec} />
+        </>
+      ) : (
+        <>
+          <FloorplanCoverageMatrix roomCoverage={roomCoverage} calMode={calMode} calBadgeText={calBadgeText} apNodes={apNodes} />
+          <FloorplanPresencePanel sensors={sensors} nowSec={nowSec} />
+          {radioPerClientRssi && (
+            <section className="ui-panel overflow-hidden">
+              <div className="flex items-center justify-between gap-2 px-4 py-3 ui-hairline-b">
+                <h3 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+                  {tr("弱信号设备")}{" "}<span className="whitespace-nowrap">(&lt;-65 dBm)</span>
+                </h3>
+                <span className="shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-warn)]">
+                  {tr("{0} 台", weakClients.length)}
+                </span>
+              </div>
+              <FloorplanWeakClientsList weakClients={weakClients} onSelectClient={onSelectClient} />
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function HomeFloorplan({
   snap,
   settingsOpen,
@@ -116,6 +173,7 @@ export function HomeFloorplan({
   const caps = resolveCapabilities(snap);
   const walkTestEnabled = caps.wifiWalkTest;
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const [layoutState, setLayoutState] = useState<{
     custom: FloorplanLayoutConfig | null;
@@ -199,6 +257,7 @@ export function HomeFloorplan({
   }, [live]);
 
   useEffect(() => {
+    if (ui.layerMode !== "spatial") return;
     let activeCtrl: AbortController | null = null;
     return pollVisible(
       async () => {
@@ -215,7 +274,17 @@ export function HomeFloorplan({
       5000,
       live,
     );
-  }, [live]);
+  }, [live, ui.layerMode]);
+
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const layout = layoutState.custom ?? layoutState.server;
   const metrics = useMemo(() => (layout ? computeStageMetrics(layout) : null), [layout]);
@@ -274,8 +343,12 @@ export function HomeFloorplan({
   );
 
   const showNotice = (msg: string) => {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
     setUi((prev) => ({ ...prev, savedNotice: msg }));
-    window.setTimeout(() => setUi((prev) => ({ ...prev, savedNotice: null })), 2200);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setUi((prev) => ({ ...prev, savedNotice: null }));
+    }, 2200);
   };
 
   const persistPins = (next: ApCoordsMap) => {
@@ -418,32 +491,20 @@ export function HomeFloorplan({
               onPinsChange={(next) => setPinState((prev) => ({ ...prev, local: next }))} onPinsCommit={persistPins}
               onCapturePoint={(pt) => void handleCapturePoint(pt)} onRemoveSurvey={(id, e) => void handleRemoveSurvey(id, e)}
             />
-            <div className="space-y-4 lg:col-span-5">
-              {ui.layerMode === "spatial" ? (
-                <>
-                  <FloorplanSpatialPanel spatial={spatial} layout={layout} />
-                  <FloorplanPresencePanel sensors={presence.sensors} nowSec={presence.nowSec} />
-                </>
-              ) : (
-                <>
-                  <FloorplanCoverageMatrix roomCoverage={roomCoverage} calMode={activeCalSummary.mode} calBadgeText={calBadgeText} apNodes={snap.apNodes} />
-                  <FloorplanPresencePanel sensors={presence.sensors} nowSec={presence.nowSec} />
-                  {caps.radioPerClientRssi && (
-                    <section className="ui-panel overflow-hidden">
-                      <div className="flex items-center justify-between gap-2 px-4 py-3 ui-hairline-b">
-                        <h3 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-                          {tr("弱信号设备")}{" "}<span className="whitespace-nowrap">(&lt;-65 dBm)</span>
-                        </h3>
-                        <span className="shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-warn)]">
-                          {tr("{0} 台", weakClients.length)}
-                        </span>
-                      </div>
-                      <FloorplanWeakClientsList weakClients={weakClients} onSelectClient={onSelectClient} />
-                    </section>
-                  )}
-                </>
-              )}
-            </div>
+            <FloorplanRightColumn
+              layerMode={ui.layerMode}
+              spatial={spatial}
+              layout={layout}
+              sensors={presence.sensors}
+              nowSec={presence.nowSec}
+              roomCoverage={roomCoverage}
+              calMode={activeCalSummary.mode}
+              calBadgeText={calBadgeText}
+              apNodes={snap.apNodes}
+              radioPerClientRssi={caps.radioPerClientRssi}
+              weakClients={weakClients}
+              onSelectClient={onSelectClient}
+            />
           </div>
         </div>
       </div>

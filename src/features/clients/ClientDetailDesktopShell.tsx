@@ -5,9 +5,11 @@ import {
   IconWifi as Wifi,
 } from "../../components/v5/KubaiIcons";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
+import { resolveCapabilities } from "../../engine/capabilities";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
 import type { ClientModalTab } from "../../components/v5/ClientDetailLogsPanel";
 import type { AuditWindow } from "./useClientLogs";
+import { formatCompactClientUptime } from "./clientSort";
 import { CapsuleSeg, fmtCompactRate, fmtGb } from "../../components/v5/UniFiPrimitives";
 import { wifiSignalTextClass } from "../../lib/signalTone";
 import { LatencyTestButton } from "./LatencyTest";
@@ -44,6 +46,8 @@ export function ClientDetailDesktopShell({
   onModalTabChange,
   onWindowChange,
 }: ClientDetailDesktopShellProps) {
+  const caps = resolveCapabilities(snap);
+  const uptimeText = client.online ? formatCompactClientUptime(client.uptimeSec) : "";
   return (
     <>
       <button
@@ -134,13 +138,22 @@ export function ClientDetailDesktopShell({
             </div>
           </div>
           <div className="h-7 w-px bg-[var(--u5-hairline)]" />
-          <div className="text-right">
-            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("接入质量")}</div>
-            <div className="u5-mono mt-0.5 inline-flex items-center gap-1 text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ok)]">
-              <Wifi size={12.5} />
-              {client.experiencePct != null ? `${client.experiencePct}%` : "-"}
+          {client.experiencePct != null ? (
+            <div className="text-right">
+              <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("接入质量")}</div>
+              <div className="u5-mono mt-0.5 inline-flex items-center gap-1 text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ok)]">
+                <Wifi size={12.5} />
+                {client.experiencePct}%
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="text-right">
+              <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("在线时长")}</div>
+              <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
+                {client.online ? uptimeText || "—" : tr("离线")}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -155,7 +168,7 @@ export function ClientDetailDesktopShell({
               { id: "overview", label: tr("概览与管控") },
               { id: "timeline", label: tr("访问与域名") },
               { id: "events", label: tr("上下线与漫游") },
-              { id: "live", label: tr("实时 DNS") },
+              { id: "live", label: caps.dnsQueryStream ? tr("实时 DNS") : tr("实时连接") },
             ] as const
           ).map((t) => {
             const active = modalTab === t.id;

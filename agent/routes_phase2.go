@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"homelab-agent/internal/config"
 	dc "homelab-agent/internal/dockerctl"
 	"homelab-agent/internal/httpx"
 	"homelab-agent/internal/insights"
@@ -124,13 +126,31 @@ func readGatewaySecuritySnapshot(ctx context.Context, a *Agent) (
 	site := a.siteConfig()
 	gs := site.GatewaySecurity
 	certs = dc.ReadCaddyCerts(gs.CaddyCertDir, site.EffectiveCertWarnDays())
-	authelia = dc.ReadAuthelia24h(ctx, a.life.dockerClient, gs.AutheliaContainer)
+	if caddyPath := site.EffectiveCaddyfilePath(); caddyPath != "" && len(certs) > 0 {
+		if raw, err := dc.ReadFixedFile(caddyPath, maxCaddyAccessSize); err == nil {
+			parsed := dc.ParseCaddyfileAccessRoutesFor(string(raw), gs.AutheliaContainer)
+			activeHosts := make([]string, 0, len(parsed))
+			for _, r := range parsed {
+				if r.Host != "" {
+					activeHosts = append(activeHosts, r.Host)
+				}
+			}
+			certs = dc.MarkOrphanedCaddyCerts(certs, activeHosts)
+		}
+	}
+	authelia = dc.ReadAuthelia24hWithDB(ctx, a.life.dockerClient, gs.AutheliaContainer, gs.AutheliaDBPath)
 
+	dnsDomain := gs.SplitDNSDomain
+	dnsTarget := gs.SplitDNSTarget
+	if liveDom, liveIP, ok := dc.ReadCorefileSplitDNS(gs.CorefilePath); ok {
+		dnsDomain = liveDom
+		dnsTarget = liveIP
+	}
 	dns = dc.SplitDNSSummary{
-		Configured:    gs.DNSContainer != "" || gs.SplitDNSDomain != "",
+		Configured:    gs.DNSContainer != "" || dnsDomain != "",
 		ContainerName: gs.DNSContainer,
-		Domain:        gs.SplitDNSDomain,
-		TargetIP:      gs.SplitDNSTarget,
+		Domain:        dnsDomain,
+		TargetIP:      dnsTarget,
 	}
 	if gs.DNSContainer != "" && a.life.dockerClient != nil {
 		if running, health, ok := dc.ReadContainerHealth(ctx, a.life.dockerClient, gs.DNSContainer); ok {
@@ -258,6 +278,36 @@ func (h phase2Routes) handleHardwareHistory(w http.ResponseWriter, r *http.Reque
 		writeAPIError(w, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
 		return
 	}
+	if h.a != nil && h.a.sub.hwHistory != nil {
+		h.a.sub.hwHistory.BindDataDir(h.a.life.cfg.DataDir)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, h.a.sub.hwHistory.Snapshot())
+}
+
+// apNodeExcludedSets collects router/AP MACs and IPs to exclude from AP client counters
+// without excluding regular wired hosts that happen to be pause-immune in site.InfraMACs.
+func apNodeExcludedSets(site *config.SiteConfig, clients []ClientTelemetry) (map[string]bool, map[string]bool) {
+	apMACs := make(map[string]bool, len(site.APNodes)*2)
+	apIPs := make(map[string]bool, len(site.APNodes)+1)
+	if gwIP := strings.TrimSpace(site.GatewayIP); gwIP != "" {
+		apIPs[gwIP] = true
+	}
+	for _, cfgAP := range site.APNodes {
+		if m := strings.ToUpper(strings.TrimSpace(cfgAP.MAC)); m != "" {
+			apMACs[m] = true
+		}
+		if ip := strings.TrimSpace(cfgAP.IP); ip != "" {
+			apIPs[ip] = true
+		}
+		if matched := matchAPClient(cfgAP, clients); matched != nil {
+			if m := strings.ToUpper(strings.TrimSpace(matched.MAC)); m != "" {
+				apMACs[m] = true
+			}
+			if ip := strings.TrimSpace(matched.IP); ip != "" {
+				apIPs[ip] = true
+			}
+		}
+	}
+	return apMACs, apIPs
 }

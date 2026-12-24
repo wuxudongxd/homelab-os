@@ -298,11 +298,11 @@ test("Phase 2 floorplan spatial layer, special topology nodes, EQ13 24h trends, 
     );
 
     // Primary AP renders white 4-antenna BE3600 vector instead of black vertical tower.
-    assert.match(canvasHtml, /id="hgBe3600Front"/);
-    assert.doesNotMatch(canvasHtml, /id="hgBe6500Front"/);
+    assert.match(canvasHtml, /id="[^"]*hgBe3600Front"/);
+    assert.doesNotMatch(canvasHtml, /id="[^"]*hgBe6500Front"/);
     // Optional hostPin (EQ13) & modemPin (ONT) render cleanly.
     assert.match(canvasHtml, /eq13-mini/);
-    assert.match(canvasHtml, /id="hgOntTop"/);
+    assert.match(canvasHtml, /id="[^"]*hgOntTop"/);
     // Heatmap canvas fades out in spatial layer.
     assert.match(canvasHtml, /opacity-0/);
     // Active room receives warm amber wash; open door shows warning pill; power plug shows metrics; idle appliance stays hidden!
@@ -329,7 +329,7 @@ test("Phase 2 floorplan spatial layer, special topology nodes, EQ13 24h trends, 
     const accelGlyph = renderToStaticMarkup(
       createElement(glyphMod.HardwareGlyph, { kind: "game-accelerator", size: "md" }),
     );
-    assert.match(accelGlyph, /id="hgAccelTop"/);
+    assert.match(accelGlyph, /id="[^"]*hgAccelTop"/);
 
     const base = createLiveBaseSnapshot();
     const specialNodes = [
@@ -465,7 +465,7 @@ test("Phase 2 floorplan spatial layer, special topology nodes, EQ13 24h trends, 
     assert.match(mobileHtml, /Game Side-Router/);
     assert.match(mobileHtml, /Console Accelerator/);
     assert.match(mobileHtml, /2 ms/);
-    assert.match(mobileHtml, /id="hgAccelTop"/);
+    assert.match(mobileHtml, /id="[^"]*hgAccelTop"/);
   });
 
   await t.test("EQ13TrendStrip sparkline math & rendering and GatewayRouterCard read-only LED/Guest badges", () => {

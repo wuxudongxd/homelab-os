@@ -566,10 +566,16 @@ func syncMiWiFiRadiosCache(a *Agent, snap miwifi.Snapshot) {
 	}
 	a.wireless.mu.Lock()
 	a.wireless.cachedRadios = radios
-	a.wireless.radiosChecked = now
 	a.wireless.radiosSampled = now
 	a.wireless.radiosUpdatedAt = now.In(cstZone).Format("15:04:05")
+	apSnap := make(map[string]apClientInfo, len(a.wireless.apClients))
+	for k, v := range a.wireless.apClients {
+		apSnap[k] = v
+	}
 	a.wireless.mu.Unlock()
+	if a.sub.radioHistory != nil {
+		a.sub.radioHistory.Record(now, radios, apSnap)
+	}
 }
 
 func (a *Agent) refreshRadios(force bool) ([]RadioTelemetry, string) {

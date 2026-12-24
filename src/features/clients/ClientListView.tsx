@@ -8,6 +8,7 @@ import {
 import type { ApRadioNode, ClientDevice, NetworkSnapshot } from "../../types/network";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
 import { deviceControlState, type ControlStatus } from "../../components/control/controlModel";
+import { isRouterOrApClient } from "../../lib/clientGuards";
 import { wifiSignalTextClass } from "../../lib/signalTone";
 import { CapsuleSeg, InlineSparkline, MobileGlassHeader, OutlineSeg, SignalBars, fmtCompactRate, fmtGb } from "../../components/v5/UniFiPrimitives";
 import type { ClientsSubTab } from "../../components/v5/ClientsV5";
@@ -375,23 +376,28 @@ export function ClientListView({
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<ClientSortKey>("traffic");
 
+  const visibleClients = useMemo(
+    () => snap.clients.filter((c) => !isRouterOrApClient(c, snap)),
+    [snap],
+  );
+
   const counts = useMemo(() => {
-    const all = snap.clients.length;
-    const online = snap.clients.filter((c) => c.online).length;
-    const g5 = snap.clients.filter((c) => c.online && c.band === "5g").length;
-    const g24 = snap.clients.filter((c) => c.online && (c.band === "2.4g" || c.band === "iot")).length;
-    const wired = snap.clients.filter((c) => c.online && c.band === "wired").length;
-    const managed = snap.clients.filter(managedClient).length;
+    const all = visibleClients.length;
+    const online = visibleClients.filter((c) => c.online).length;
+    const g5 = visibleClients.filter((c) => c.online && c.band === "5g").length;
+    const g24 = visibleClients.filter((c) => c.online && (c.band === "2.4g" || c.band === "iot")).length;
+    const wired = visibleClients.filter((c) => c.online && c.band === "wired").length;
+    const managed = visibleClients.filter(managedClient).length;
     return { all, online, g5, g24, wired, managed };
-  }, [snap.clients, managedClient]);
+  }, [visibleClients, managedClient]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const matched = snap.clients.filter((c) => {
+    const matched = visibleClients.filter((c) => {
       if (scope === "online" && !c.online) return false;
-      if (scope === "5g" && c.band !== "5g") return false;
-      if (scope === "2.4g" && c.band !== "2.4g" && c.band !== "iot") return false;
-      if (scope === "wired" && c.band !== "wired") return false;
+      if (scope === "5g" && (!c.online || c.band !== "5g")) return false;
+      if (scope === "2.4g" && (!c.online || (c.band !== "2.4g" && c.band !== "iot"))) return false;
+      if (scope === "wired" && (!c.online || c.band !== "wired")) return false;
       if (scope === "managed" && !managedClient(c)) return false;
       if (q) {
         const hay = `${c.alias || ""} ${c.name} ${c.hostname} ${c.ip} ${c.mac} ${c.model}`.toLowerCase();
@@ -400,7 +406,7 @@ export function ClientListView({
       return true;
     });
     return sortClientsList(matched, sortBy);
-  }, [snap.clients, scope, query, sortBy, managedClient]);
+  }, [visibleClients, scope, query, sortBy, managedClient]);
 
   const isClientPaused = (c: ClientDevice) =>
     control && c.mac ? deviceControlState(control, c.mac) === "paused" : Boolean(c.internetPaused);

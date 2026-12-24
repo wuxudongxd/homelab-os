@@ -23,14 +23,14 @@ var defaultDerpRegionNames = map[int]string{
 	3:  "新加坡",
 	4:  "法兰克福",
 	5:  "悉尼",
-	6:  "班加罗尔",
+	6:  "孟买",
 	7:  "东京",
 	8:  "伦敦",
 	9:  "达拉斯",
 	10: "西雅图",
 	11: "圣保罗",
 	12: "芝加哥",
-	13: "新加坡",
+	13: "丹佛",
 	14: "阿姆斯特丹",
 	15: "约翰内斯堡",
 	16: "迈阿密",
@@ -43,9 +43,199 @@ var defaultDerpRegionNames = map[int]string{
 	23: "迪拜",
 	24: "檀香山",
 	25: "内罗毕",
-	26: "东京",
-	27: "丹佛",
+	26: "纽伦堡",
+	27: "阿什本",
 	28: "赫尔辛基",
+}
+
+var derpRegionCodeNames = map[string]string{
+	"nyc": "纽约",
+	"sfo": "旧金山",
+	"sin": "新加坡",
+	"fra": "法兰克福",
+	"syd": "悉尼",
+	"bom": "孟买",
+	"blr": "班加罗尔",
+	"tok": "东京",
+	"lhr": "伦敦",
+	"dfw": "达拉斯",
+	"sea": "西雅图",
+	"sao": "圣保罗",
+	"ord": "芝加哥",
+	"den": "丹佛",
+	"ams": "阿姆斯特丹",
+	"jnb": "约翰内斯堡",
+	"mia": "迈阿密",
+	"lax": "洛杉矶",
+	"par": "巴黎",
+	"mad": "马德里",
+	"hkg": "香港",
+	"tor": "多伦多",
+	"waw": "华沙",
+	"dbi": "迪拜",
+	"hnl": "檀香山",
+	"nai": "内罗毕",
+	"nue": "纽伦堡",
+	"iad": "阿什本",
+	"hel": "赫尔辛基",
+}
+
+// ParseTailscaleDerpMapJSON decodes `tailscale debug derp-map` output into regionID -> localized display name.
+func ParseTailscaleDerpMapJSON(raw []byte) map[string]string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	if idx := bytes.IndexByte(trimmed, '{'); idx >= 0 {
+		trimmed = trimmed[idx:]
+	} else {
+		return nil
+	}
+	var parsed struct {
+		Regions map[string]struct {
+			RegionID   int    `json:"RegionID"`
+			RegionCode string `json:"RegionCode"`
+			RegionName string `json:"RegionName"`
+		} `json:"Regions"`
+	}
+	if err := json.Unmarshal(trimmed, &parsed); err != nil || len(parsed.Regions) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(parsed.Regions))
+	for idStr, reg := range parsed.Regions {
+		key := strings.TrimSpace(idStr)
+		if key == "" && reg.RegionID > 0 {
+			key = strconv.Itoa(reg.RegionID)
+		}
+		if key == "" {
+			continue
+		}
+		code := strings.ToLower(strings.TrimSpace(reg.RegionCode))
+		if zh, ok := derpRegionCodeNames[code]; ok {
+			out[key] = zh
+			continue
+		}
+		if name := strings.TrimSpace(reg.RegionName); name != "" {
+			out[key] = name
+		} else if code != "" {
+			out[key] = code
+		}
+	}
+	return out
+}
+
+// MergeDerpRegionNames merges live derp-map region labels with explicit site overrides (overrides win).
+func MergeDerpRegionNames(live, override map[string]string) map[string]string {
+	if len(live) == 0 && len(override) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(live)+len(override))
+	for k, v := range live {
+		if t := strings.TrimSpace(v); t != "" {
+			out[strings.TrimSpace(k)] = t
+		}
+	}
+	for k, v := range override {
+		if t := strings.TrimSpace(v); t != "" {
+			out[strings.TrimSpace(k)] = t
+		}
+	}
+	return out
+}
+
+// ReadTailscaleDerpMap queries `tailscale debug derp-map` inside container for live DERP region names.
+func ReadTailscaleDerpMap(ctx context.Context, client *http.Client, container string) map[string]string {
+	raw, ok := execDockerCommand(ctx, client, container, []string{"tailscale", "debug", "derp-map"}, 4*time.Second, 128<<10)
+	if !ok {
+		return nil
+	}
+	return ParseTailscaleDerpMapJSON(raw)
+}
+
+// TailscaleLockStatus holds live Tailnet Lock status parsed from `tailscale lock status --json`.
+type TailscaleLockStatus struct {
+	Known         bool
+	Enabled       bool
+	NodeKeySigned bool
+	TrustedKeys   int
+	FilteredPeers int
+}
+
+// ParseTailscaleLockStatusJSON decodes `tailscale lock status --json` output.
+func ParseTailscaleLockStatusJSON(raw []byte) (TailscaleLockStatus, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return TailscaleLockStatus{}, false
+	}
+	if idx := bytes.IndexByte(trimmed, '{'); idx >= 0 {
+		trimmed = trimmed[idx:]
+	} else {
+		return TailscaleLockStatus{}, false
+	}
+	var parsed struct {
+		Enabled       bool              `json:"Enabled"`
+		NodeKeySigned bool              `json:"NodeKeySigned"`
+		TrustedKeys   []json.RawMessage `json:"TrustedKeys"`
+		FilteredPeers []json.RawMessage `json:"FilteredPeers"`
+	}
+	if err := json.Unmarshal(trimmed, &parsed); err != nil {
+		return TailscaleLockStatus{}, false
+	}
+	return TailscaleLockStatus{
+		Known:         true,
+		Enabled:       parsed.Enabled,
+		NodeKeySigned: parsed.NodeKeySigned,
+		TrustedKeys:   len(parsed.TrustedKeys),
+		FilteredPeers: len(parsed.FilteredPeers),
+	}, true
+}
+
+// ReadTailscaleLockStatus runs `tailscale lock status --json` inside container.
+func ReadTailscaleLockStatus(ctx context.Context, client *http.Client, container string) TailscaleLockStatus {
+	raw, ok := execDockerCommand(ctx, client, container, []string{"tailscale", "lock", "status", "--json"}, 4*time.Second, 128<<10)
+	if !ok {
+		return TailscaleLockStatus{}
+	}
+	st, parsedOK := ParseTailscaleLockStatusJSON(raw)
+	if !parsedOK {
+		return TailscaleLockStatus{}
+	}
+	return st
+}
+
+// ParseTailscaleSubnetPrefsJSON checks `tailscale debug prefs` for advertised subnet routes.
+func ParseTailscaleSubnetPrefsJSON(raw []byte) (subnetRouting bool, ok bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return false, false
+	}
+	if idx := bytes.IndexByte(trimmed, '{'); idx >= 0 {
+		trimmed = trimmed[idx:]
+	} else {
+		return false, false
+	}
+	var parsed struct {
+		AdvertiseRoutes []string `json:"AdvertiseRoutes"`
+		RouteAll        bool     `json:"RouteAll"`
+	}
+	if err := json.Unmarshal(trimmed, &parsed); err != nil {
+		return false, false
+	}
+	for _, r := range parsed.AdvertiseRoutes {
+		if strings.TrimSpace(r) != "" {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// ReadTailscaleSubnetRouting queries `tailscale debug prefs` inside container for live AdvertiseRoutes state.
+func ReadTailscaleSubnetRouting(ctx context.Context, client *http.Client, container string) (bool, bool) {
+	raw, ok := execDockerCommand(ctx, client, container, []string{"tailscale", "debug", "prefs"}, 4*time.Second, 64<<10)
+	if !ok {
+		return false, false
+	}
+	return ParseTailscaleSubnetPrefsJSON(raw)
 }
 
 func resolveDerpRegionName(id int, customNames map[string]string) string {
@@ -197,7 +387,8 @@ func ParseTailscaleNetcheckJSON(raw []byte, regionNames map[string]string, now t
 	}, true
 }
 
-// ReadTailscaleNetcheck runs `tailscale netcheck --format=json` inside container with a 6s budget.
+// ReadTailscaleNetcheck runs `tailscale netcheck --format=json` inside container with a 6s budget,
+// enriching region names from live `tailscale debug derp-map` merged with optional site overrides.
 func ReadTailscaleNetcheck(ctx context.Context, client *http.Client, container string, regionNames map[string]string) model.TailscaleNetcheck {
 	empty := model.TailscaleNetcheck{
 		Available: false,
@@ -208,7 +399,9 @@ func ReadTailscaleNetcheck(ctx context.Context, client *http.Client, container s
 	if !ok {
 		return empty
 	}
-	nc, parsedOK := ParseTailscaleNetcheckJSON(raw, regionNames, time.Now())
+	liveDerp := ReadTailscaleDerpMap(ctx, client, container)
+	mergedNames := MergeDerpRegionNames(liveDerp, regionNames)
+	nc, parsedOK := ParseTailscaleNetcheckJSON(raw, mergedNames, time.Now())
 	if !parsedOK {
 		return empty
 	}
@@ -366,15 +559,22 @@ func sortServeEntries(out []model.TailscaleServeEntry) {
 	})
 }
 
-// ReadTailscaleServe queries `tailscale serve status --json` (falling back to text status).
-func ReadTailscaleServe(ctx context.Context, client *http.Client, container string) []model.TailscaleServeEntry {
-	if raw, ok := execDockerCommand(ctx, client, container, []string{"tailscale", "serve", "status", "--json"}, 3*time.Second, 64<<10); ok {
+// ReadTailscaleServeChecked queries `tailscale serve status --json` (falling back to text status),
+// reporting whether the probe succeeded so callers can retain last-good cache on transient failures.
+func ReadTailscaleServeChecked(ctx context.Context, client *http.Client, container string) ([]model.TailscaleServeEntry, bool) {
+	if raw, ok := execDockerCommand(ctx, client, container, []string{"tailscale", "serve", "status", "--json"}, 4*time.Second, 64<<10); ok {
 		if entries, parsedOK := ParseTailscaleServeJSON(raw); parsedOK {
-			return entries
+			return entries, true
 		}
 	}
-	if raw, ok := execDockerCommand(ctx, client, container, []string{"tailscale", "serve", "status"}, 3*time.Second, 64<<10); ok {
-		return ParseTailscaleServeText(raw)
+	if raw, ok := execDockerCommand(ctx, client, container, []string{"tailscale", "serve", "status"}, 4*time.Second, 64<<10); ok {
+		return ParseTailscaleServeText(raw), true
 	}
-	return []model.TailscaleServeEntry{}
+	return []model.TailscaleServeEntry{}, false
+}
+
+// ReadTailscaleServe queries `tailscale serve status --json` (falling back to text status).
+func ReadTailscaleServe(ctx context.Context, client *http.Client, container string) []model.TailscaleServeEntry {
+	entries, _ := ReadTailscaleServeChecked(ctx, client, container)
+	return entries
 }

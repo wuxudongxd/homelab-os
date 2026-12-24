@@ -1,8 +1,11 @@
 import { tr } from "../../i18n/index.ts";
 import { useMemo, useState } from "react";
 import { IconSearch as Search } from "./KubaiIcons";
-import type { ClientDevice, NetworkAccessInspectTarget, NetworkSnapshot } from "../../types/network";
+import type { NetworkAccessInspectTarget, NetworkSnapshot } from "../../types/network";
 import { createLiveBaseSnapshot } from "../../engine/liveAdapter";
+import { isDualNodeMode, resolveCapabilities } from "../../engine/capabilities";
+import { isRouterOrApClient } from "../../lib/clientGuards.ts";
+import { dedupeSpecialNodeClients } from "../../features/topology/topologyTypes";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import { HomeFloorplan } from "../HomeFloorplan";
@@ -43,8 +46,12 @@ interface TopologyV5Props {
 
 type ScopeFilter = "all" | "wired" | "5g" | "2.4g" | "iot" | `ap:${string}`;
 
-function isApInfra(c: ClientDevice): boolean {
-  return c.kind === "router-ap" || c.kind === "mesh-ap";
+function isGatewayApEntry(ap: { ip?: string; mac?: string; model?: string; backhaul?: string }, snap: NetworkSnapshot): boolean {
+  const gw = snap.gatewayRouter;
+  if (!gw) return false;
+  if (ap.ip && gw.ip && ap.ip === gw.ip) return true;
+  if (ap.mac && gw.mac && ap.mac.toUpperCase() === gw.mac.toUpperCase()) return true;
+  return snap.apNodes.length === 1 && !/mesh/i.test(`${ap.model ?? ""} ${ap.backhaul ?? ""}`);
 }
 
 /**
@@ -76,12 +83,25 @@ export function TopologyV5({
   const [showOffline, setShowOffline] = useState(false);
   const [onlyActiveRate, setOnlyActiveRate] = useState(false);
 
-  const nonInfraClients = useMemo(() => snap.clients.filter((c) => !isApInfra(c)), [snap.clients]);
+  const dualNode = isDualNodeMode(resolveCapabilities(snap)) && Boolean(snap.gatewayRouter);
+  const hostIp = snap.router.hostIp?.trim() || "";
+
+  const nonInfraClients = useMemo(() => {
+    const withoutRouter = snap.clients.filter(
+      (c) => !isRouterOrApClient(c, snap) && !(dualNode && hostIp && c.ip === hostIp),
+    );
+    return dedupeSpecialNodeClients(withoutRouter, snap.specialNodes);
+  }, [snap, dualNode, hostIp]);
+
+  const selectableApNodes = useMemo(
+    () => (dualNode ? snap.apNodes.filter((ap) => !isGatewayApEntry(ap, snap)) : snap.apNodes),
+    [dualNode, snap],
+  );
 
   const counts = useMemo(() => {
     const visible = nonInfraClients.filter((c) => (c.online ? showOnline : showOffline));
     const apCounts: Record<string, number> = {};
-    for (const ap of snap.apNodes) {
+    for (const ap of selectableApNodes) {
       apCounts[ap.id] = visible.filter((c) => c.uplinkNodeId === ap.id).length;
     }
     return {
@@ -94,7 +114,7 @@ export function TopologyV5({
       wired: visible.filter((c) => c.band === "wired").length,
       apCounts,
     };
-  }, [nonInfraClients, snap.apNodes, showOnline, showOffline]);
+  }, [nonInfraClients, selectableApNodes, showOnline, showOffline]);
 
   const scopeOptions = useMemo(
     () => [
@@ -103,13 +123,13 @@ export function TopologyV5({
       { id: "2.4g" as ScopeFilter, label: "2.4 GHz", count: counts.g24 },
       { id: "iot" as ScopeFilter, label: tr("IoT 专网"), count: counts.iot },
       { id: "wired" as ScopeFilter, label: tr("有线直连"), count: counts.wired },
-      ...snap.apNodes.map((ap) => ({
+      ...selectableApNodes.map((ap) => ({
         id: `ap:${ap.id}` as ScopeFilter,
         label: ap.name || ap.id,
         count: counts.apCounts[ap.id] ?? 0,
       })),
     ],
-    [counts, snap.apNodes],
+    [counts, selectableApNodes],
   );
 
   const selectedApId = scope.startsWith("ap:") ? scope.slice(3) : null;
@@ -118,7 +138,7 @@ export function TopologyV5({
     if (!selectedApId) return snap;
     return {
       ...snap,
-      clients: snap.clients.filter((c) => isApInfra(c) || c.uplinkNodeId === selectedApId),
+      clients: snap.clients.filter((c) => isRouterOrApClient(c, snap) || c.uplinkNodeId === selectedApId),
     };
   }, [snap, selectedApId]);
 

@@ -100,6 +100,49 @@ func (r StorageResolver) ResolveMount(mountPoint, blockDevOverride string) Resol
 	return r.resolveMountWithMap(mounts, mountPoint, blockDevOverride)
 }
 
+func resolveDMNameToBlock(sysRoot, dmName string) string {
+	dmName = strings.TrimSpace(dmName)
+	if dmName == "" {
+		return ""
+	}
+	matches, err := filepath.Glob(filepath.Join(sysRoot, "block", "dm-*"))
+	if err != nil {
+		return ""
+	}
+	sort.Strings(matches)
+	for _, dir := range matches {
+		if ReadTrim(filepath.Join(dir, "dm", "name")) == dmName {
+			return filepath.Base(dir)
+		}
+	}
+	return ""
+}
+
+func (r StorageResolver) resolveSourceBlock(sysRoot, source string) string {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return ""
+	}
+	resolved := r.evalSymlink(source)
+	cur := filepath.Base(resolved)
+	if cur != "" && cur != "." && cur != "/" {
+		if _, err := os.Stat(filepath.Join(sysRoot, "block", cur)); err == nil {
+			return cur
+		}
+		if base := config.BlockBaseName(cur); base != "" && base != cur {
+			if _, err := os.Stat(filepath.Join(sysRoot, "block", base)); err == nil {
+				return cur
+			}
+		}
+	}
+	if strings.Contains(source, "/mapper/") {
+		if dm := resolveDMNameToBlock(sysRoot, filepath.Base(source)); dm != "" {
+			return dm
+		}
+	}
+	return cur
+}
+
 func (r StorageResolver) resolveMountWithMap(mounts map[string]procMountEntry, mountPoint, blockDevOverride string) ResolvedStorageDevice {
 	var out ResolvedStorageDevice
 	cleanMount := ""
@@ -110,23 +153,38 @@ func (r StorageResolver) resolveMountWithMap(mounts map[string]procMountEntry, m
 		out.SourceDev = m.source
 		out.Filesystem = m.fsType
 	}
-	source := strings.TrimSpace(blockDevOverride)
-	if source == "" {
-		source = out.SourceDev
+	sysRoot := r.sysRoot()
+	var cur string
+	// Prefer live /proc/mounts resolution (including /dev/mapper -> /sys/block/dm-*/dm/name)
+	// so static blockDev hints cannot drift if dm-0/dm-1 swap across reboots.
+	if out.SourceDev != "" {
+		cand := r.resolveSourceBlock(sysRoot, out.SourceDev)
+		if cand != "" {
+			if _, err := os.Stat(filepath.Join(sysRoot, "block", cand)); err == nil {
+				cur = cand
+			} else if base := config.BlockBaseName(cand); base != "" {
+				if _, err2 := os.Stat(filepath.Join(sysRoot, "block", base)); err2 == nil {
+					cur = cand
+				}
+			}
+		}
 	}
-	if source == "" {
-		return out
+	if cur == "" {
+		source := strings.TrimSpace(blockDevOverride)
+		if source == "" {
+			source = out.SourceDev
+		}
+		if source == "" {
+			return out
+		}
+		if out.SourceDev == "" {
+			out.SourceDev = source
+		}
+		cur = r.resolveSourceBlock(sysRoot, source)
 	}
-	if out.SourceDev == "" {
-		out.SourceDev = source
-	}
-
-	resolved := r.evalSymlink(source)
-	cur := filepath.Base(resolved)
 	if cur == "" || cur == "." || cur == "/" {
 		return out
 	}
-	sysRoot := r.sysRoot()
 	chain, phys := r.walkBlockSlaves(sysRoot, cur)
 	if phys == "" {
 		phys = config.BlockBaseName(cur)

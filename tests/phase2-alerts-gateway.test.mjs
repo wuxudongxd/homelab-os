@@ -8,11 +8,9 @@ import {
   sortAttentionItems,
 } from "../src/components/control/controlModel.ts";
 import {
-  certStatusMeta,
-  hasGatewaySecurityContent,
-  peerLinkMeta,
-  sortTailscalePeers,
-} from "../src/components/gateway/gatewaySecurityModel.ts";
+  isInfrastructureClient,
+  isRouterOrApClient,
+} from "../src/lib/clientGuards.ts";
 import {
   clientSortLabel,
   formatCompactClientUptime,
@@ -28,32 +26,6 @@ function emptyControlStatus() {
     newDevices: [],
     roles: {},
     operator: {},
-  };
-}
-
-function emptyGatewaySecurity() {
-  return {
-    ok: true,
-    updatedAt: 1_700_000_000_000,
-    certs: [],
-    authelia: {
-      configured: false,
-      running: false,
-      loginSuccess24h: 0,
-      loginFailed24h: 0,
-      blocked24h: 0,
-      updatedAt: 0,
-    },
-    dns: {
-      configured: false,
-      running: false,
-    },
-    tailscale: {
-      online: false,
-      directPeers: 0,
-      relayPeers: 0,
-      peers: [],
-    },
   };
 }
 
@@ -155,84 +127,46 @@ test("Quiet Attention Strip: safeOpsRecovery=false hides pending chip while keep
   assert.equal(fnosChips[0].key, "alert-cert");
 });
 
-test("Gateway Security model: suppresses empty shell and enables on any configured signal", () => {
-  assert.equal(hasGatewaySecurityContent(null), false);
-  assert.equal(hasGatewaySecurityContent(emptyGatewaySecurity()), false);
-
-  const withCert = emptyGatewaySecurity();
-  withCert.certs = [
-    {
-      domain: "gw.example.test",
-      issuer: "Example CA",
-      notBefore: 1_700_000_000,
-      notAfter: 1_705_000_000,
-      daysLeft: 58,
-      status: "ok",
+test("Client guards: separates router/AP and host/special infrastructure nodes from user clients", () => {
+  const snap = {
+    gatewayRouter: {
+      ip: "192.0.2.1",
+      mac: "02:00:00:00:00:01",
+      wanMac: "02:00:00:00:00:FF",
     },
-  ];
-  assert.equal(hasGatewaySecurityContent(withCert), true);
+    router: {
+      gatewayIp: "192.0.2.1",
+      hostIp: "192.0.2.10",
+    },
+    apNodes: [
+      { ip: "192.0.2.2", mac: "02:00:00:00:00:02" },
+    ],
+    specialNodes: [
+      { ip: "192.0.2.3", mac: "02:00:00:00:00:03" },
+    ],
+  };
 
-  const withAuthelia = emptyGatewaySecurity();
-  withAuthelia.authelia.configured = true;
-  assert.equal(hasGatewaySecurityContent(withAuthelia), true);
+  const routerByIp = makeClient({ id: "r1", ip: "192.0.2.1", mac: "02:00:00:00:00:99", kind: "iot" });
+  const routerByWanMac = makeClient({ id: "r2", ip: "192.0.2.55", mac: "02:00:00:00:00:ff", kind: "other" });
+  const apByMac = makeClient({ id: "ap1", ip: "192.0.2.88", mac: "02:00:00:00:00:02", kind: "other" });
+  const apByKind = makeClient({ id: "ap2", ip: "192.0.2.89", mac: "02:00:00:00:00:89", kind: "ap" });
+  const nasHost = makeClient({ id: "nas", ip: "192.0.2.10", mac: "02:00:00:00:00:10", kind: "nas" });
+  const specialAccel = makeClient({ id: "sp1", ip: "192.0.2.3", mac: "02:00:00:00:00:03", kind: "console" });
+  const laptop = makeClient({ id: "c1", ip: "192.0.2.40", mac: "02:00:00:00:00:40", kind: "laptop" });
 
-  const withDns = emptyGatewaySecurity();
-  withDns.dns.configured = true;
-  assert.equal(hasGatewaySecurityContent(withDns), true);
+  for (const node of [routerByIp, routerByWanMac, apByMac, apByKind]) {
+    assert.equal(isRouterOrApClient(node, snap), true);
+    assert.equal(isInfrastructureClient(node, snap), true);
+  }
 
-  const withTs = emptyGatewaySecurity();
-  withTs.tailscale.online = true;
-  assert.equal(hasGatewaySecurityContent(withTs), true);
-});
+  assert.equal(isRouterOrApClient(nasHost, snap), false);
+  assert.equal(isInfrastructureClient(nasHost, snap), true);
 
-test("Gateway Security model: cert status tones and Tailscale peer sorting", () => {
-  assert.equal(
-    certStatusMeta({
-      domain: "ok.example.test",
-      issuer: "CA",
-      notBefore: 0,
-      notAfter: 1,
-      daysLeft: 60,
-      status: "ok",
-    }).tone,
-    "ok",
-  );
-  assert.equal(
-    certStatusMeta({
-      domain: "warn.example.test",
-      issuer: "CA",
-      notBefore: 0,
-      notAfter: 1,
-      daysLeft: 9,
-      status: "warn",
-    }).tone,
-    "warn",
-  );
-  assert.equal(
-    certStatusMeta({
-      domain: "exp.example.test",
-      issuer: "CA",
-      notBefore: 0,
-      notAfter: 1,
-      daysLeft: 0,
-      status: "expired",
-    }).tone,
-    "bad",
-  );
+  assert.equal(isRouterOrApClient(specialAccel, snap), false);
+  assert.equal(isInfrastructureClient(specialAccel, snap), true);
 
-  const sorted = sortTailscalePeers([
-    { hostName: "offline-box", ip: "100.64.0.4", online: false, direct: false },
-    { hostName: "relay-phone", ip: "100.64.0.3", online: true, direct: false, relay: "hkg" },
-    { hostName: "direct-mac", ip: "100.64.0.2", online: true, direct: true },
-  ]);
-  assert.deepEqual(
-    sorted.map((p) => p.hostName),
-    ["direct-mac", "relay-phone", "offline-box"],
-  );
-  assert.equal(peerLinkMeta(sorted[0]).tone, "ok");
-  assert.equal(peerLinkMeta(sorted[1]).tone, "warn");
-  assert.ok(peerLinkMeta(sorted[1]).label.includes("HKG"));
-  assert.equal(peerLinkMeta(sorted[2]).tone, "muted");
+  assert.equal(isRouterOrApClient(laptop, snap), false);
+  assert.equal(isInfrastructureClient(laptop, snap), false);
 });
 
 test("Client Uptime formatting: compact units and zero-fabrication invariant", () => {

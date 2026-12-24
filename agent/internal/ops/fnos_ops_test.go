@@ -31,14 +31,15 @@ func TestFnOSSnapshotResources(t *testing.T) {
 func TestBuildDataDirBackupArchiveExcludesSecrets(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"site.json":            `{"platform":"fnos-linux"}`,
-		"aliases.json":         `{"02:00:00:00:00:01":"HostA"}`,
-		"control-devices.json": `{}`,
-		"agent.env":            `HOMELAB_SECRET=super-secret-value`,
-		"auth.json":            `{"hash":"secret-hash"}`,
-		"notify.json":          `{"webhook":"https://example.invalid/hook"}`,
-		"private.key":          `PRIVATE KEY`,
-		"sub/nested.json":      `{"ok":true}`,
+		"site.json":             `{"platform":"fnos-linux"}`,
+		"aliases.json":          `{"02:00:00:00:00:01":"HostA"}`,
+		"control-devices.json":  `{}`,
+		"floorplan-layout.json": `{"rooms":[]}`,
+		"agent.env":             `HOMELAB_SECRET=super-secret-value`,
+		"auth.json":             `{"hash":"secret-hash"}`,
+		"notify.json":           `{"webhook":"https://example.invalid/hook"}`,
+		"private.key":           `PRIVATE KEY`,
+		"sub/nested.json":       `{"ok":true}`,
 	}
 	for rel, body := range files {
 		full := filepath.Join(dir, rel)
@@ -70,7 +71,7 @@ func TestBuildDataDirBackupArchiveExcludesSecrets(t *testing.T) {
 		}
 		got[hdr.Name] = true
 	}
-	for _, want := range []string{"site.json", "aliases.json", "control-devices.json"} {
+	for _, want := range []string{"site.json", "aliases.json", "control-devices.json", "floorplan-layout.json"} {
 		if !got[want] {
 			t.Fatalf("expected %q in archive, got %v", want, got)
 		}
@@ -78,6 +79,15 @@ func TestBuildDataDirBackupArchiveExcludesSecrets(t *testing.T) {
 	for _, forbidden := range []string{"agent.env", "auth.json", "notify.json", "private.key", "sub/nested.json"} {
 		if got[forbidden] {
 			t.Fatalf("secret or non-allowlisted file %q must be excluded from backup archive", forbidden)
+		}
+	}
+
+	// Verify RedactConfig strips Caddy secret header directives & inline localStorage token injections.
+	caddyRaw := []byte("\t\theader_up Cookie \"auth=SECRET-COOKIE\"\n\t\theader_up Authorization \"Bearer SECRET-BEARER\"\n\t\theader_up X-HL-Proxy \"SECRET-PROXY\"\n\t\trespond @r `localStorage.setItem('token','SECRET-JS-TOKEN')` 200\n")
+	redacted := string(RedactConfig(caddyRaw))
+	for _, leak := range []string{"SECRET-COOKIE", "SECRET-BEARER", "SECRET-PROXY", "SECRET-JS-TOKEN"} {
+		if bytes.Contains([]byte(redacted), []byte(leak)) {
+			t.Fatalf("RedactConfig leaked %q in %q", leak, redacted)
 		}
 	}
 }
@@ -139,12 +149,19 @@ func TestReadDebianCrontabFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cronDir, "trim"), []byte("PATH=/usr/sbin:/usr/bin\n0 3 * * 0 root /sbin/fstrim -av\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Debian cron(8) ignores dot-containing backup files in /etc/cron.d.
+	if err := os.WriteFile(filepath.Join(cronDir, "job.backup-20260101"), []byte("0 4 * * * root /usr/local/bin/stale.sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	raw := string(ReadDebianCrontabFiles(rootTab, cronDir))
 	if !bytes.Contains([]byte(raw), []byte("*/5 * * * * /usr/local/bin/check.sh # health")) {
 		t.Fatalf("missing root crontab line in %q", raw)
 	}
 	if !bytes.Contains([]byte(raw), []byte("0 3 * * 0 /sbin/fstrim -av # cron.d/trim (root)")) {
 		t.Fatalf("missing normalized cron.d line in %q", raw)
+	}
+	if bytes.Contains([]byte(raw), []byte("stale.sh")) {
+		t.Fatalf("dot-containing backup file in /etc/cron.d must be ignored, got %q", raw)
 	}
 }
 

@@ -245,6 +245,7 @@ export function HardwareThermalSection({
   if (!hasFanControl) {
     const cpuTemp = snap.router.tempC;
     const raplW = snap.router.cpuPowerW ?? snap.router.powerWatts;
+    const hasRapl = typeof raplW === "number" && Number.isFinite(raplW);
     const nvmeTone = (tempC?: number) =>
       !tempC
         ? "text-[var(--u5-ink-3)]"
@@ -257,7 +258,7 @@ export function HardwareThermalSection({
     return (
       <section className="u5-m-card flex flex-col gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="u5-sec-title">{tr("温度 / 功耗")}</span>
+          <span className="u5-sec-title">{hasRapl ? tr("温度 / 功耗") : tr("温度监控")}</span>
           {!compact && (
             <div className="[&>div]:!space-y-0 [&>div]:!border-t-0 [&>div]:!pt-0 [&_.u5-capsule-seg>button]:!px-2.5">
               <CpuFreqRow />
@@ -265,7 +266,7 @@ export function HardwareThermalSection({
           )}
         </div>
 
-        <div className="grid grid-cols-4 divide-x divide-[var(--u5-border)] py-1 text-center">
+        <div className={`grid ${hasRapl ? "grid-cols-4" : "grid-cols-3"} divide-x divide-[var(--u5-border)] py-1 text-center`}>
           <div className="px-1">
             <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("CPU 封装")}</div>
             <div
@@ -282,12 +283,14 @@ export function HardwareThermalSection({
               {typeof cpuTemp === "number" ? `${Math.round(cpuTemp)}°C` : "—"}
             </div>
           </div>
-          <div className="px-1">
-            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("功耗")}</div>
-            <div className="u5-mono mt-0.5 whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)] sm:text-[length:var(--u5-fs-lg)]">
-              {typeof raplW === "number" ? `${raplW.toFixed(1)}W` : "—"}
+          {hasRapl && (
+            <div className="px-1">
+              <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("功耗")}</div>
+              <div className="u5-mono mt-0.5 whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)] sm:text-[length:var(--u5-fs-lg)]">
+                {`${raplW.toFixed(1)}W`}
+              </div>
             </div>
-          </div>
+          )}
           <div className="px-1">
             <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">NVMe 1</div>
             <div className={`u5-mono mt-0.5 whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold sm:text-[length:var(--u5-fs-lg)] ${nvmeTone(nvmePrimary?.tempC)}`}>

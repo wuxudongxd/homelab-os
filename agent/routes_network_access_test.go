@@ -100,7 +100,7 @@ func TestNetworkAccessEndpointFullAndDegraded(t *testing.T) {
 		t.Fatalf("unexpected degraded payload: %+v", deg)
 	}
 
-	// Configure Caddyfile + site metadata + mock Docker Engine socket for full path test.
+	// Configure Caddyfile + Corefile + inbound relay config + site metadata + mock Docker Engine socket.
 	caddyPath := filepath.Join(a.life.cfg.DataDir, "Caddyfile")
 	caddySrc := `*.lab.example.com {
 	@dash host dash.lab.example.com
@@ -117,8 +117,21 @@ func TestNetworkAccessEndpointFullAndDegraded(t *testing.T) {
 			reverse_proxy openlist:5244
 		}
 	}
+	@accel host accel.lab.example.com
+	handle @accel {
+		import authelia
+		reverse_proxy 192.0.2.50:80
+	}
 }`
 	if err := os.WriteFile(caddyPath, []byte(caddySrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corefilePath := filepath.Join(a.life.cfg.DataDir, "Corefile")
+	if err := os.WriteFile(corefilePath, []byte("lab.example.com {\n  template IN A {\n    answer \"{{ .Name }} 10 IN A 100.64.0.99\"\n  }\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	relayCfgPath := filepath.Join(a.life.cfg.DataDir, "relay.json")
+	if err := os.WriteFile(relayCfgPath, []byte(`{"inbounds":[{"type":"vless","listen_port":2443,"tls":{"enabled":true,"reality":{"enabled":true}}}],"outbounds":[{"type":"direct","tag":"to-caddy"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	site := a.siteConfig()
@@ -127,22 +140,27 @@ func TestNetworkAccessEndpointFullAndDegraded(t *testing.T) {
 	site.Containers = map[string]config.ContainerInfo{
 		"homepage": {Role: "导航首页", WebURL: "https://dash.lab.example.com"},
 	}
+	site.SpecialNodes = []config.SpecialTopoNodeConfig{
+		{ID: "accel-box", Name: "加速旁路由", Role: "game-accelerator", IP: "192.0.2.50", Port: 80},
+	}
 	site.GatewaySecurity = config.GatewaySecurityConfig{
-		CaddyfilePath:      caddyPath,
-		AutheliaContainer:  "gateway-authelia",
-		DNSContainer:       "gateway-dns",
-		SplitDNSDomain:     "*.lab.example.com",
-		SplitDNSTarget:     "100.64.0.10",
-		PublicDNSProvider:  "Cloudflare",
-		PublicDNSDomain:    "*.lab.example.com",
-		PublicDNSTarget:    "192.0.2.10",
-		RelayContainer:     "gateway-relay",
-		DerpRegionNames:    map[string]string{"901": "自建节点 A"},
-		DerpPeerNames:      []string{"relay-peer"},
-		SubnetRouting:      false,
-		PublicExposedPorts: 0,
-		TailnetLock:        false,
-		GatewayModeLabel:   "仅网关接入",
+		CaddyfilePath:          caddyPath,
+		AutheliaContainer:      "gateway-authelia",
+		DNSContainer:           "gateway-dns",
+		CorefilePath:           corefilePath,
+		SplitDNSDomain:         "*.stale.example.com",
+		SplitDNSTarget:         "100.64.0.1",
+		PublicDNSProvider:      "Cloudflare",
+		PublicDNSDomain:        "*.lab.example.com",
+		PublicDNSTarget:        "192.0.2.10",
+		RelayContainer:         "gateway-relay",
+		InboundRelayConfigPath: relayCfgPath,
+		DerpRegionNames:        map[string]string{"901": "自建节点 A"},
+		DerpPeerNames:          []string{"relay-peer"},
+		SubnetRouting:          true, // live debug prefs returns false and must override static true
+		PublicExposedPorts:     0,
+		TailnetLock:            false, // live lock status returns true and must override static false
+		GatewayModeLabel:       "仅网关接入",
 	}
 	site.Normalize()
 
@@ -177,7 +195,16 @@ func TestNetworkAccessEndpointFullAndDegraded(t *testing.T) {
 				id := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 				if strings.Contains(body, "netcheck") {
 					id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-					execMap[id] = `{"UDP":true,"IPv4":true,"IPv6":false,"MappingVariesByDestIP":false,"PreferredDERP":901,"GlobalV4":"198.51.100.2:3755","RegionLatency":{"901":17200000,"20":44000000}}`
+					execMap[id] = `{"UDP":true,"IPv4":true,"IPv6":false,"MappingVariesByDestIP":false,"PreferredDERP":901,"GlobalV4":"198.51.100.2:3755","RegionLatency":{"901":17200000,"26":44000000}}`
+				} else if strings.Contains(body, "derp-map") {
+					id = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+					execMap[id] = `{"Regions":{"26":{"RegionID":26,"RegionCode":"nue","RegionName":"Nuremberg"},"901":{"RegionID":901,"RegionCode":"custom","RegionName":"Custom Edge"}}}`
+				} else if strings.Contains(body, "lock") {
+					id = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+					execMap[id] = `{"Enabled":true,"NodeKeySigned":true,"TrustedKeys":[{},{}],"FilteredPeers":[]}`
+				} else if strings.Contains(body, "prefs") {
+					id = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+					execMap[id] = `{"AdvertiseRoutes":null,"RouteAll":false}`
 				} else if strings.Contains(body, "serve") {
 					id = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 					execMap[id] = `{"TCP":{"8022":{"TCPForward":"192.0.2.10:8022"}}}`
@@ -213,16 +240,28 @@ func TestNetworkAccessEndpointFullAndDegraded(t *testing.T) {
 	if body.Visitor.Via != "tailscale" || body.Visitor.User != "admin" {
 		t.Fatalf("unexpected visitor: %+v", body.Visitor)
 	}
-	if body.Architecture.RelayRunning == nil || !*body.Architecture.RelayRunning || body.Architecture.PublicDNSProvider != "Cloudflare" || body.Architecture.SubnetRouting {
+	if body.Architecture.RelayRunning == nil || !*body.Architecture.RelayRunning || body.Architecture.PublicDNSProvider != "Cloudflare" || body.Architecture.SubnetRouting || !body.Architecture.TailnetLock {
 		t.Fatalf("unexpected architecture: %+v", body.Architecture)
+	}
+	if body.Architecture.TailnetLockSigned == nil || !*body.Architecture.TailnetLockSigned || body.Architecture.TailnetLockTrustedKeys == nil || *body.Architecture.TailnetLockTrustedKeys != 2 {
+		t.Fatalf("unexpected live tailnet lock fields: %+v", body.Architecture)
+	}
+	if body.Architecture.InboundRelayContainer != "gateway-relay" || body.Architecture.InboundRelayProto != "VLESS-Reality :2443 → Caddy" || body.Architecture.MihomoScope != "explicit-proxy" {
+		t.Fatalf("unexpected inbound relay / mihomo scope: %+v", body.Architecture)
+	}
+	if body.DNS.Domain != "*.lab.example.com" || body.DNS.TargetIP != "100.64.0.99" {
+		t.Fatalf("expected live Corefile split DNS override, got %+v", body.DNS)
 	}
 	if !body.Netcheck.Available || body.Netcheck.NATType != "cone" || body.Netcheck.PreferredDERP != 901 || body.Netcheck.PreferredDERPName != "自建节点 A" {
 		t.Fatalf("unexpected netcheck: %+v", body.Netcheck)
 	}
+	if len(body.Netcheck.Regions) != 2 || body.Netcheck.Regions[1].Name != "纽伦堡" {
+		t.Fatalf("expected live derp-map region 26 -> 纽伦堡, got %+v", body.Netcheck.Regions)
+	}
 	if len(body.Tailscale.Serves) != 1 || body.Tailscale.Serves[0].ListenPort != 8022 || body.Tailscale.Serves[0].Label != "远程 SSH" {
 		t.Fatalf("unexpected serves: %+v", body.Tailscale.Serves)
 	}
-	if !body.Caddy.Configured || !body.Caddy.Running || body.Caddy.TotalRoutes != 2 {
+	if !body.Caddy.Configured || !body.Caddy.Running || body.Caddy.TotalRoutes != 3 {
 		t.Fatalf("unexpected caddy summary: %+v", body.Caddy)
 	}
 	if body.Caddy.Routes[0].Label != "导航首页" || body.Caddy.Routes[0].Auth != "sso" {
@@ -230,5 +269,8 @@ func TestNetworkAccessEndpointFullAndDegraded(t *testing.T) {
 	}
 	if body.Caddy.Routes[1].Auth != "mixed" || body.Caddy.Routes[1].Scope != "/d/*" {
 		t.Fatalf("expected mixed auth + /d/* scope on route[1], got %+v", body.Caddy.Routes[1])
+	}
+	if body.Caddy.Routes[2].Label != "加速旁路由" {
+		t.Fatalf("expected specialNodes IP enrichment on route[2], got %+v", body.Caddy.Routes[2])
 	}
 }

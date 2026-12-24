@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/binary"
 	"encoding/pem"
 	"io"
@@ -73,6 +74,11 @@ func TestReadCaddyCertsSkipsKeysAndComputesStatus(t *testing.T) {
 	if certs[2].Domain != "*.lab.example.com" || certs[2].Status != "ok" || certs[2].DaysLeft != 60 {
 		t.Fatalf("unexpected ok cert: %+v", certs[2])
 	}
+
+	marked := MarkOrphanedCaddyCerts(certs, []string{"dash.lab.example.com", "app.example.com"})
+	if !marked[0].Orphaned || marked[1].Orphaned || marked[2].Orphaned {
+		t.Fatalf("expected only expired.example.com orphaned, got %+v", marked)
+	}
 }
 
 type secRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -105,6 +111,7 @@ func TestReadAuthelia24hAndContainerHealth(t *testing.T) {
 				frames := muxDockerFrames(
 					`time="2026-06-01T01:00:00Z" level=info msg="Successful 1FA authentication attempt made by user 'alice'"`,
 					`time="2026-06-01T01:05:00Z" level=error msg="Unsuccessful 1FA authentication attempt by user 'bob'"`,
+					`time="2026-06-01T01:05:30Z" level=info msg="Access to 'https://denied.example.com/' is forbidden to user '<anonymous>'" method=GET`,
 					`time="2026-06-01T01:06:00Z" level=info msg="Access to https://app.example.com/ is not authorized to user <anonymous>, responding with status code 302" method=GET`,
 					`time="2026-06-01T01:07:00Z" level=info msg="Access to https://app.example.com/ is not authorized to user <anonymous>" method=HEAD`,
 					`{"level":"info","msg":"Access to /api/health is not authorized","method":"HEAD"}`,
@@ -120,12 +127,41 @@ func TestReadAuthelia24hAndContainerHealth(t *testing.T) {
 	}
 
 	got := ReadAuthelia24h(context.Background(), client, "authelia")
-	if !got.Configured || !got.Running || got.Health != "healthy" {
+	if !got.Configured || !got.Running || got.Health != "healthy" || got.Source != "logs" {
 		t.Fatalf("unexpected authelia health: %+v", got)
 	}
-	if got.LoginSuccess24h != 1 || got.LoginFailed24h != 1 || got.Blocked24h != 1 {
-		t.Fatalf("expected 1/1/1 (excluding HEAD probes), got succ=%d fail=%d blocked=%d",
-			got.LoginSuccess24h, got.LoginFailed24h, got.Blocked24h)
+	if got.LoginSuccess24h != 1 || got.LoginFailed24h != 1 || got.Blocked24h != 1 || got.UnauthRedirects24h != 1 {
+		t.Fatalf("expected 1/1/1/1 (excluding HEAD probes), got %+v", got)
+	}
+
+	// Verify SQLite read-only integration overrides log-only 0 logins and includes active bans + lastLoginAt.
+	dbPath := filepath.Join(t.TempDir(), "authelia.sqlite3")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	recentT := now.Add(-2 * time.Hour).Format("2006-01-02 15:04:05+00:00")
+	oldT := now.Add(-72 * time.Hour).Format("2006-01-02 15:04:05+00:00")
+	futureExp := now.Add(2 * time.Hour).Format("2006-01-02 15:04:05+00:00")
+	_, err = db.Exec(`
+		CREATE TABLE authentication_logs (id INTEGER PRIMARY KEY, time TEXT, successful INTEGER, banned INTEGER);
+		CREATE TABLE banned_user (id INTEGER PRIMARY KEY, revoked INTEGER, expires TEXT);
+		CREATE TABLE banned_ip (id INTEGER PRIMARY KEY, revoked INTEGER, expires TEXT);
+	`)
+	if err == nil {
+		_, err = db.Exec(`INSERT INTO authentication_logs(time, successful, banned) VALUES (?, 1, 0), (?, 1, 0), (?, 0, 0), (?, 1, 0)`, recentT, recentT, recentT, oldT)
+	}
+	if err == nil {
+		_, err = db.Exec(`INSERT INTO banned_user(revoked, expires) VALUES (0, ?), (1, ?)`, futureExp, futureExp)
+	}
+	_ = db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotDB := ReadAuthelia24hWithDB(context.Background(), client, "authelia", dbPath)
+	if gotDB.Source != "sqlite+logs" || gotDB.LoginSuccess24h != 2 || gotDB.LoginFailed24h != 1 || gotDB.Blocked24h != 2 || gotDB.UnauthRedirects24h != 1 || gotDB.LastLoginAt <= 0 {
+		t.Fatalf("unexpected sqlite+logs authelia summary: %+v", gotDB)
 	}
 }
 
@@ -143,13 +179,32 @@ func TestReadCronicleFailures(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "completed.jsonl"), []byte(jsonl), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Also test real Cronicle data/logs/<xx>/<yy>/<zz> list_page items schema with time_start + elapsed.
+	listPageDir := filepath.Join(dir, "logs", "65", "ba", "e7")
+	if err := os.MkdirAll(listPageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listPage := `{"type":"list_page","items":[{"id":"job-page-1","code":500,"event":"sync_evt","time_start":` + timeStr(recentTS) + `,"elapsed":1.5},{"hostname":"main","action":"server_master","epoch":` + timeStr(recentTS) + `}]}`
+	if err := os.WriteFile(filepath.Join(listPageDir, "page.json"), []byte(listPage), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	got := ReadCronicleFailures(dir, now)
-	if len(got) != 1 || got[0].JobID != "fail-1" || got[0].Title != "Nightly Backup" || got[0].Code != 1 {
-		t.Fatalf("unexpected cronicle failures: %+v", got)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 cronicle failures (jsonl + list_page), got %+v", got)
 	}
 	if missing := ReadCronicleFailures("/nonexistent/cronicle", now); len(missing) != 0 {
 		t.Fatalf("missing dir must return empty slice, got %+v", missing)
+	}
+
+	// Verify Corefile and Inbound Relay secret-safe parsers.
+	corefile := "lab.example.com {\n\ttemplate IN A {\n\t\tanswer \"{{ .Name }} 10 IN A 100.64.0.10\"\n\t}\n}\n"
+	if dom, ip, ok := ParseCorefileSplitDNS(corefile); !ok || dom != "*.lab.example.com" || ip != "100.64.0.10" {
+		t.Fatalf("ParseCorefileSplitDNS = (%q, %q, %v)", dom, ip, ok)
+	}
+	relayCfg := []byte(`{"inbounds":[{"type":"vless","listen_port":2443,"users":[{"uuid":"SECRET-UUID-DO-NOT-LEAK"}],"tls":{"enabled":true,"reality":{"enabled":true,"private_key":"SECRET-KEY"}}}],"outbounds":[{"type":"direct","tag":"to-caddy"}]}`)
+	if proto, ok := ParseInboundRelayConfig(relayCfg); !ok || proto != "VLESS-Reality :2443 → Caddy" || strings.Contains(proto, "SECRET") {
+		t.Fatalf("ParseInboundRelayConfig = (%q, %v)", proto, ok)
 	}
 }
 

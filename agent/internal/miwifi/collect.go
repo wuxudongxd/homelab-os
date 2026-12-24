@@ -253,7 +253,11 @@ func (c *HTTPClient) FetchClients(ctx context.Context) ([]RouterClient, []DHCPBi
 			continue
 		}
 		ip, ipOnline := pickDeviceIPAndOnline(item.IP)
-		band := classifyClientBand(int(item.Type), "")
+		online := item.Online == 1
+		band := ""
+		if online {
+			band = classifyClientBand(int(item.Type), "")
+		}
 		uptimeSec := max(int64(item.Statistics.Online), 0)
 		if uptimeSec == 0 && ipOnline > 0 {
 			uptimeSec = ipOnline
@@ -263,7 +267,7 @@ func (c *HTTPClient) FetchClients(ctx context.Context) ([]RouterClient, []DHCPBi
 			IP:              ip,
 			Name:            strings.TrimSpace(item.Name),
 			OriginName:      strings.TrimSpace(item.OName),
-			Online:          item.Online == 1,
+			Online:          online,
 			ConnType:        int(item.Type),
 			Band:            band,
 			IsAP:            int(item.IsAP),
@@ -349,15 +353,24 @@ func mergeMacBindClients(byMAC map[string]*RouterClient, raw *rawMacBindInfo) []
 			continue
 		}
 		dev := strings.TrimSpace(d.Statistics.Dev)
+		cleanIP := cleanClientIP(d.IP)
 		cl, ok := byMAC[mac]
 		if !ok {
+			online := d.Online == 1
+			band := ""
+			if dev != "" {
+				band = classifyClientBand(int(d.Port), dev)
+			} else if online {
+				band = classifyClientBand(int(d.Port), "")
+			}
 			cl = &RouterClient{
 				MAC:        mac,
-				IP:         strings.TrimSpace(d.IP),
+				IP:         cleanIP,
 				Name:       strings.TrimSpace(d.Name),
 				OriginName: strings.TrimSpace(d.OriginName),
-				Online:     d.Online == 1,
+				Online:     online,
 				ConnType:   int(d.Port),
+				Band:       band,
 				IsAP:       int(d.IsAP),
 				ParentMAC:  strings.ToUpper(strings.TrimSpace(d.Parent)),
 				WANAllowed: d.Authority.WAN != 0,
@@ -365,7 +378,7 @@ func mergeMacBindClients(byMAC map[string]*RouterClient, raw *rawMacBindInfo) []
 			byMAC[mac] = cl
 		}
 		if cl.IP == "" {
-			cl.IP = strings.TrimSpace(d.IP)
+			cl.IP = cleanIP
 		}
 		if cl.OriginName == "" {
 			cl.OriginName = strings.TrimSpace(d.OriginName)
@@ -395,6 +408,14 @@ func mergeMacBindClients(byMAC map[string]*RouterClient, raw *rawMacBindInfo) []
 	}
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].MAC < bindings[j].MAC })
 	return bindings
+}
+
+func cleanClientIP(raw string) string {
+	ip := strings.TrimSpace(raw)
+	if ip == "" || ip == "0.0.0.0" {
+		return ""
+	}
+	return ip
 }
 
 func classifyClientBand(connType int, iface string) string {

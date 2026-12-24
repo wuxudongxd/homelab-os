@@ -169,7 +169,8 @@ func ReadDebianCrontabFiles(rootTabPath, cronDir string) []byte {
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") || name == ".placeholder" {
+		// Debian cron(8) / run-parts ignores directories, hidden files, backup files, and any filename containing '.'.
+		if e.IsDir() || strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") || strings.Contains(name, ".") {
 			continue
 		}
 		names = append(names, name)

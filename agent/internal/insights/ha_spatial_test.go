@@ -51,6 +51,10 @@ func createTestHARecorderDB(t *testing.T) string {
 		{10, "sensor.room_a_sensor_batt"},
 		{11, "sensor.room_a_temp"},
 		{12, "sensor.door_lock_1_battery_charging"},
+		{13, "sensor.kitchen_fryer_status"},
+		{14, "sensor.kitchen_fryer_left_time"},
+		{15, "sensor.kitchen_cooker_status"},
+		{16, "sensor.kitchen_cooker_left_time"},
 	}
 	for _, m := range metas {
 		if _, err := db.Exec(`INSERT INTO states_meta(metadata_id, entity_id) VALUES(?, ?)`, m.id, m.eid); err != nil {
@@ -65,6 +69,7 @@ func createTestHARecorderDB(t *testing.T) string {
 		{1, `{"friendly_name":"Door Lock Battery","device_class":"battery","unit_of_measurement":"%"}`},
 		{2, `{"friendly_name":"Room A Sensor","device_class":"battery","unit_of_measurement":"%"}`},
 		{3, `{"friendly_name":"Room A Temperature","device_class":"temperature","unit_of_measurement":"°C"}`},
+		{4, `{"unit_of_measurement":"min"}`},
 	}
 	for _, a := range attrs {
 		if _, err := db.Exec(`INSERT INTO state_attributes(attributes_id, shared_attrs) VALUES(?, ?)`, a.id, a.json); err != nil {
@@ -90,6 +95,10 @@ func createTestHARecorderDB(t *testing.T) string {
 		{10, 10, "84", 2, 1700000141},
 		{11, 11, "23.5", 3, 1700000142},
 		{12, 12, "off", nil, 1700000143},
+		{13, 13, "关机中", nil, 1700000144},
+		{14, 14, "29", 4, 1700000144},
+		{15, 15, "烹饪中", nil, 1700000145},
+		{16, 16, "15", 4, 1700000145},
 	}
 	for _, r := range rows {
 		if _, err := db.Exec(`INSERT INTO states(state_id, metadata_id, state, attributes_id, last_changed_ts, last_updated_ts) VALUES(?,?,?,?,?,?)`,
@@ -141,6 +150,20 @@ func TestQueryHASpatialDevicesBatteriesAndRouterLed(t *testing.T) {
 			Kind:        "router-led",
 			StateEntity: "switch.gateway_led",
 		},
+		{
+			ID:             "fryer-off",
+			Name:           "Air Fryer",
+			Kind:           "appliance",
+			StateEntity:    "sensor.kitchen_fryer_status",
+			LeftTimeEntity: "sensor.kitchen_fryer_left_time",
+		},
+		{
+			ID:             "cooker-on",
+			Name:           "Rice Cooker",
+			Kind:           "appliance",
+			StateEntity:    "sensor.kitchen_cooker_status",
+			LeftTimeEntity: "sensor.kitchen_cooker_left_time",
+		},
 	}
 	site.Normalize()
 
@@ -154,8 +177,14 @@ func TestQueryHASpatialDevicesBatteriesAndRouterLed(t *testing.T) {
 	if got.RouterLedOn == nil || *got.RouterLedOn != false {
 		t.Fatalf("expected RouterLedOn=false, got %v", got.RouterLedOn)
 	}
-	if len(got.Devices) != 4 {
-		t.Fatalf("expected 4 spatial devices, got %d", len(got.Devices))
+	if len(got.Devices) != 6 {
+		t.Fatalf("expected 6 spatial devices, got %d", len(got.Devices))
+	}
+	if got.Devices[4].Active || got.Devices[4].LeftTime != "" {
+		t.Fatalf("inactive appliance must omit stale leftTime, got %+v", got.Devices[4])
+	}
+	if !got.Devices[5].Active || got.Devices[5].LeftTime != "15 min" {
+		t.Fatalf("active appliance must include leftTime unit, got %+v", got.Devices[5])
 	}
 	if !got.Devices[0].Active || got.Devices[0].Illumination != "120 lx" {
 		t.Fatalf("unexpected door status: %+v", got.Devices[0])

@@ -82,8 +82,8 @@ export function trServer<T extends string | null | undefined>(text: T): T {
 // Fields that only ever hold text written by the agent. Fields a user can fill, such as
 // name, alias, path, note and target, must never be added here.
 const MESSAGE_KEYS = new Set([
-  "conclusion", "conflict", "detail", "error", "evidence", "freezeReason", "hint", "kernelMessage", "message",
-  "metric", "nftMessage", "persistErr", "reason", "summary", "title", "vendor", "warning",
+  "conclusion", "conflict", "detail", "error", "evidence", "freezeReason", "gatewayModeLabel", "hint", "kernelMessage", "message",
+  "metric", "nftMessage", "persistErr", "preferredDerpName", "reason", "summary", "title", "vendor", "warning",
 ]);
 // Fixed values the agent puts in fields that otherwise hold names or identifiers.
 const GATEWAY_RULE = "GatewayDirect (内核直连)";

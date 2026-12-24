@@ -189,21 +189,22 @@ func (c *HTTPClient) FetchPorts(ctx context.Context) ([]RouterPort, string, stri
 	return ports, lanIP, lanMAC, nil
 }
 
-// FetchRadios queries /api/xqnetwork/wifi_detail_all and /api/xqnetwork/get_hostap_mlo.
-// Wi-Fi password fields are deliberately omitted from the wire struct.
+// FetchRadios queries /api/xqnetwork/wifi_diag_detail_all (falling back to wifi_detail_all)
+// and /api/xqnetwork/get_hostap_mlo. Wi-Fi password fields are deliberately omitted from the wire struct.
 func (c *HTTPClient) FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool, error) {
 	var raw struct {
 		Info []struct {
 			Ifname      string     `json:"ifname"`
 			SSID        string     `json:"ssid"`
-			Status      string     `json:"status"`
-			WiFiMode    string     `json:"wifimode"`
-			Bandwidth   string     `json:"bandwidth"`
-			Channel     string     `json:"channel"`
-			TxPwr       string     `json:"txpwr"`
-			Hidden      string     `json:"hidden"`
-			IfType      string     `json:"iftype"`
-			Type        string     `json:"type"`
+			Status      FlexString `json:"status"`
+			WiFiMode    FlexString `json:"wifimode"`
+			AX          FlexString `json:"ax"`
+			Bandwidth   FlexString `json:"bandwidth"`
+			Channel     FlexString `json:"channel"`
+			TxPwr       FlexString `json:"txpwr"`
+			Hidden      FlexString `json:"hidden"`
+			IfType      FlexString `json:"iftype"`
+			Type        FlexString `json:"type"`
 			IsGuest     FlexInt64  `json:"is_guest"`
 			Signal      *FlexInt64 `json:"signal"`
 			ChannelInfo struct {
@@ -212,8 +213,11 @@ func (c *HTTPClient) FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool
 			} `json:"channelInfo"`
 		} `json:"info"`
 	}
-	if err := c.doAuthGet(ctx, "xqnetwork/wifi_detail_all", nil, &raw); err != nil {
-		return nil, false, false, err
+	if err := c.doAuthGet(ctx, "xqnetwork/wifi_diag_detail_all", nil, &raw); err != nil || len(raw.Info) == 0 {
+		raw.Info = nil
+		if err2 := c.doAuthGet(ctx, "xqnetwork/wifi_detail_all", nil, &raw); err2 != nil {
+			return nil, false, false, err2
+		}
 	}
 
 	var mlo struct {
@@ -232,21 +236,23 @@ func (c *HTTPClient) FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool
 	for _, r := range raw.Info {
 		ch := int(r.ChannelInfo.Channel)
 		if ch <= 0 {
-			ch, _ = strconv.Atoi(strings.TrimSpace(r.Channel))
+			ch, _ = strconv.Atoi(strings.TrimSpace(string(r.Channel)))
 		}
 		bw := int(r.ChannelInfo.Bandwidth)
 		if bw <= 0 {
-			bw, _ = strconv.Atoi(strings.TrimSpace(r.Bandwidth))
+			bw, _ = strconv.Atoi(strings.TrimSpace(string(r.Bandwidth)))
 		}
 		ifname := strings.TrimSpace(r.Ifname)
 		lowIface := strings.ToLower(ifname)
+		ifTypeStr := strings.TrimSpace(string(r.IfType))
 		isGuest := r.IsGuest == 1 ||
-			strings.EqualFold(strings.TrimSpace(r.IfType), "guest") ||
-			strings.EqualFold(strings.TrimSpace(r.Type), "guest") ||
+			ifTypeStr == "3" ||
+			strings.EqualFold(ifTypeStr, "guest") ||
+			strings.EqualFold(strings.TrimSpace(string(r.Type)), "guest") ||
 			strings.Contains(lowIface, "guest") ||
-			lowIface == "wl2" || lowIface == "wl3"
+			lowIface == "wl14" || lowIface == "wl2" || lowIface == "wl3"
 		band := "2.4 GHz"
-		if ch > 14 || strings.EqualFold(ifname, "wl0") {
+		if ch > 14 || strings.EqualFold(ifname, "wl0") || ifTypeStr == "2" {
 			band = "5 GHz"
 		}
 		var noise *int
@@ -262,17 +268,21 @@ func (c *HTTPClient) FetchRadios(ctx context.Context) ([]RouterRadio, bool, bool
 				clients = newSt.Clients2G
 			}
 		}
+		wifiMode := strings.TrimSpace(string(r.WiFiMode))
+		if wifiMode == "" && strings.TrimSpace(string(r.AX)) == "1" {
+			wifiMode = "11ax"
+		}
 		radios = append(radios, RouterRadio{
 			Iface:         ifname,
 			SSID:          strings.TrimSpace(r.SSID),
 			Band:          band,
-			Enabled:       strings.TrimSpace(r.Status) == "1",
+			Enabled:       strings.TrimSpace(string(r.Status)) == "1",
 			Channel:       ch,
 			WidthMHz:      bw,
-			WiFiMode:      strings.TrimSpace(r.WiFiMode),
-			TxPowerMode:   strings.ToLower(strings.TrimSpace(r.TxPwr)),
+			WiFiMode:      wifiMode,
+			TxPowerMode:   strings.ToLower(strings.TrimSpace(string(r.TxPwr))),
 			NoiseFloorDbm: noise,
-			Hidden:        strings.TrimSpace(r.Hidden) == "1",
+			Hidden:        strings.TrimSpace(string(r.Hidden)) == "1",
 			IsGuest:       isGuest,
 			ClientsCount:  clients,
 		})
@@ -338,8 +348,9 @@ func computeDHCPBounds(ipStr, maskStr string, start, limit int) (string, string)
 }
 
 // FetchPortForwards queries /api/xqsystem/portforward for both single (ftype=1) and range (ftype=2)
-// rules plus /api/xqsystem/dmz.
-func (c *HTTPClient) FetchPortForwards(ctx context.Context) ([]PortForwardRule, bool, error) {
+// rules plus /api/xqsystem/dmz (with xqnetwork/dmz fallback).
+// Returns dmzEnabled as *bool so callers can distinguish known-false from unknown/unqueried.
+func (c *HTTPClient) FetchPortForwards(ctx context.Context) ([]PortForwardRule, *bool, error) {
 	var all []PortForwardRule
 	for _, ftype := range []int{1, 2} {
 		q := url.Values{}
@@ -355,7 +366,7 @@ func (c *HTTPClient) FetchPortForwards(ctx context.Context) ([]PortForwardRule, 
 		}
 		if err := c.doAuthGet(ctx, "xqsystem/portforward", q, &raw); err != nil {
 			if ftype == 1 {
-				return nil, false, err
+				return nil, nil, err
 			}
 			continue
 		}
@@ -376,12 +387,15 @@ func (c *HTTPClient) FetchPortForwards(ctx context.Context) ([]PortForwardRule, 
 		}
 	}
 
-	dmzEnabled := false
+	var dmzEnabled *bool
 	var dmz struct {
 		Status FlexInt64 `json:"status"`
 	}
-	if c.doAuthGet(ctx, "xqsystem/dmz", nil, &dmz) == nil {
-		dmzEnabled = dmz.Status == 0
+	if c.doAuthGet(ctx, "xqsystem/dmz", nil, &dmz) == nil || c.doAuthGet(ctx, "xqnetwork/dmz", nil, &dmz) == nil {
+		// MiWiFi DMZ status semantics (from router web/prosetting/dmz JS):
+		// 1 = enabled, 0 = disabled, 2 = disabled/locked while port forwarding is active.
+		on := dmz.Status == 1
+		dmzEnabled = &on
 	}
 	return all, dmzEnabled, nil
 }
@@ -466,6 +480,7 @@ func (c *HTTPClient) FetchQoS(ctx context.Context) (QoSInfo, error) {
 		})
 	}
 	return QoSInfo{
+		Known:          true,
 		Enabled:        raw.Status.On == 1,
 		Mode:           int(raw.Status.Mode),
 		UploadBandMbps: float64(raw.Band.Upload),

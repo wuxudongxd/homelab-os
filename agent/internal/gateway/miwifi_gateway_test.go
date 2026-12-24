@@ -14,16 +14,20 @@ func TestMiWiFiGatewayAdapters(t *testing.T) {
 		Health: miwifi.HealthStatus{Configured: true, Reachable: true, AuthState: miwifi.AuthOK},
 		DHCPPool: &miwifi.DHCPPoolInfo{
 			Enabled:   true,
+			LANIP:     "192.0.2.1",
 			StartIP:   "192.0.2.10",
 			EndIP:     "192.0.2.250",
 			LeaseTime: "720m",
 		},
+		LANIP:  "192.0.2.1",
+		LANMAC: "02:00:00:00:00:AA",
 		DHCPBindings: []miwifi.DHCPBinding{
 			{MAC: "02:00:00:00:01:01", IP: "192.0.2.201", Name: "LabNAS"},
 		},
 		Clients: []miwifi.RouterClient{
 			{MAC: "02:00:00:00:01:01", IP: "192.0.2.201", Name: "LabNAS", Online: true, FixedIP: true},
 			{MAC: "02:00:00:00:01:02", IP: "192.0.2.112", Name: "Phone", Online: true, FixedIP: false},
+			{MAC: "02:00:00:00:01:99", IP: "0.0.0.0", Name: "ZeroIP", Online: false, FixedIP: false},
 		},
 		PortForwards: []miwifi.PortForwardRule{
 			{Name: "Sync", Proto: "TCP/UDP", SrcPort: "6881", DestIP: "192.0.2.201", DestPort: "6881"},
@@ -69,7 +73,7 @@ func TestMiWiFiGatewayAdapters(t *testing.T) {
 			if name == "ip" && len(args) >= 5 {
 				gotIface = args[4]
 			}
-			return []byte("192.0.2.112 lladdr 02:00:00:00:01:02 REACHABLE\n"), nil
+			return []byte("192.0.2.1 lladdr 02:00:00:00:00:AA REACHABLE\n192.0.2.112 lladdr 02:00:00:00:01:02 REACHABLE\n"), nil
 		},
 		ReadLeases: func(string) ([]byte, error) {
 			t.Fatal("ReadLedger read /tmp/dhcp.leases while MiWiFi source was active")

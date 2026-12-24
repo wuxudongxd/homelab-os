@@ -26,6 +26,7 @@ interface ClientFlowLogSectionProps {
   onClearDnsRows: () => void;
   onDnsFilterChange: (next: string) => void;
   onOpenFlows?: (query: string) => void;
+  showDnsStream?: boolean;
 }
 
 export function ClientFlowLogSection({
@@ -40,10 +41,11 @@ export function ClientFlowLogSection({
   onClearDnsRows,
   onDnsFilterChange,
   onOpenFlows,
+  showDnsStream = true,
 }: ClientFlowLogSectionProps) {
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
-      <section className="u5-m-card md:border md:border-[var(--u5-hairline)] md:shadow-none lg:col-span-5">
+      <section className={`u5-m-card md:border md:border-[var(--u5-hairline)] md:shadow-none ${showDnsStream ? "lg:col-span-5" : "lg:col-span-12"}`}>
         <div className="flex items-center justify-between gap-2 border-b border-[var(--u5-hairline)] px-4 py-3">
           <div className="flex items-center gap-2 text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
             <Activity size={14} variant="line-duo" className="text-[var(--u5-blue)]" />
@@ -101,6 +103,7 @@ export function ClientFlowLogSection({
         )}
       </section>
 
+      {showDnsStream && (
       <section className="u5-m-card md:border md:border-[var(--u5-hairline)] md:shadow-none lg:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--u5-hairline)] px-4 py-3">
           <div className="flex items-center gap-2 text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
@@ -199,6 +202,7 @@ export function ClientFlowLogSection({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

@@ -228,9 +228,14 @@ export function HardwareSpecsCard({
             !hasFanControl
               ? [
                   tr("无线与射频"),
-                  io?.wifiAdapter
-                    ? `Intel AX201 (${io.wifiAdapter.iface}) / BT ${io.bluetooth?.hci || "hci0"}`
-                    : "Intel AX201 Wi-Fi 6 / BT 5.2",
+                  [
+                    io?.wifiAdapter
+                      ? `${io.wifiAdapter.driver || "Wi-Fi"} (${io.wifiAdapter.iface})`
+                      : "",
+                    io?.bluetooth?.present ? `BT ${io.bluetooth.hci}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" / ") || "—",
                 ]
               : [
                   tr("温控阈值"),
@@ -275,7 +280,9 @@ export function HardwareSpecsCard({
 
         <div className="flex flex-col gap-2 border-t border-[var(--u5-hairline)] pt-3">
           <div className="flex flex-col gap-1 text-[length:var(--u5-fs-sm)] md:flex-row md:items-center md:justify-between md:gap-0">
-            <span className="font-medium text-[var(--u5-ink-3)]">{tr("前面板 I/O 与网桥 MAC 分布")}</span>
+            <span className="font-medium text-[var(--u5-ink-3)]">
+              {isEQ13 ? tr("机身 I/O 与扩展接口") : tr("前面板 I/O 与网桥 MAC 分布")}
+            </span>
             {Object.keys(portMacCounts).length > 0 && (
               <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
                 {Object.entries(portMacCounts)

@@ -11,6 +11,7 @@ import (
 	"homelab-agent/internal/config"
 	"homelab-agent/internal/miwifi"
 	"homelab-agent/internal/store"
+	"homelab-agent/internal/sysx"
 )
 
 func readStaticDHCPMACs() map[string]string {
@@ -83,7 +84,8 @@ func readClientsFNOS(a *Agent, site *config.SiteConfig, connsByIP map[string]int
 	hasMiWiFi := make(map[string]bool)
 	miwifiOnline := make(map[string]bool)
 
-	if snap, ok := miwifiRuntime.Snapshot(); ok {
+	snap, hasSnap := miwifiRuntime.Snapshot()
+	if hasSnap {
 		if len(snap.Radios) > 0 {
 			syncMiWiFiRadiosCache(a, snap)
 		}
@@ -106,6 +108,8 @@ func readClientsFNOS(a *Agent, site *config.SiteConfig, connsByIP map[string]int
 			delete(neighFailed, mac)
 		}
 	}
+	routerIPs, routerMACs := gatewayRouterIdentities(site, snap, hasSnap)
+	pruneGatewayRouterClients(byMAC, routerIPs, routerMACs)
 	bestByIP := selectBestClientsByIP(byMAC, nil, hasMiWiFi, neighReachable, neighFailed)
 
 	a.clients.mu.Lock()
@@ -156,6 +160,9 @@ func readClientsFNOS(a *Agent, site *config.SiteConfig, connsByIP map[string]int
 
 	if site.GatewayIP != "" && nextIPToName[site.GatewayIP] == "" {
 		nextIPToName[site.GatewayIP] = site.RouterDisplayName()
+	}
+	if hasSnap && snap.LANIP != "" && nextIPToName[snap.LANIP] == "" {
+		nextIPToName[snap.LANIP] = site.RouterDisplayName()
 	}
 	hostLabel := strings.TrimSpace(site.HostName)
 	if hostLabel == "" {
@@ -287,7 +294,7 @@ func mergeIPv4Neighbors(
 				c.Online = true
 			}
 			c.Conns = connsByIP[c.IP]
-		} else if isLANClientIP(ip, site) {
+		} else if !isGatewayIP(ip, site) && isLANClientIP(ip, site) {
 			ap, known := apSnapshot[mac]
 			next := leaselessNeighbor{ip: ip, conns: connsByIP[ip], rank: leaselessRank(activeReach, ap.Online, known, connsByIP[ip])}
 			if prev := leaseless[mac]; next.rank > 0 && next.betterThan(prev) {
@@ -532,6 +539,76 @@ func applyIPv6NeighborsAndSwap(
 	a.clients.ipToName = nextIPToName
 	a.clients.ipToMac = nextIPToMac
 	a.clients.macToIPv4 = nextMacToIPv4
+}
+
+func isGatewayIP(ip string, site *config.SiteConfig) bool {
+	if site == nil {
+		return false
+	}
+	gw := strings.TrimSpace(site.GatewayIP)
+	return gw != "" && strings.TrimSpace(ip) == gw
+}
+
+func gatewayRouterIdentities(site *config.SiteConfig, snap miwifi.Snapshot, hasSnap bool) (map[string]bool, map[string]bool) {
+	ips := make(map[string]bool)
+	macs := make(map[string]bool)
+	addIP := func(v string) {
+		if t := strings.TrimSpace(v); t != "" {
+			ips[t] = true
+		}
+	}
+	addMAC := func(v string) {
+		if m := strings.ToUpper(sysx.NormalizeMAC(v)); m != "" {
+			macs[m] = true
+		}
+	}
+	if site != nil {
+		addIP(site.GatewayIP)
+	}
+	if hasSnap {
+		addIP(snap.LANIP)
+		if snap.DHCPPool != nil {
+			addIP(snap.DHCPPool.LANIP)
+		}
+		if snap.Topo != nil {
+			addIP(snap.Topo.IP)
+		}
+		addMAC(snap.LANMAC)
+		if snap.Status != nil {
+			addMAC(snap.Status.HardwareMAC)
+		}
+		if snap.WAN != nil {
+			addMAC(snap.WAN.MAC)
+		}
+	}
+	if site != nil {
+		primaryAP, hasPrimary := site.PrimaryAP()
+		for _, ap := range site.APNodes {
+			if ap.IsMesh {
+				continue
+			}
+			apIP := strings.TrimSpace(ap.IP)
+			isPrimaryGateway := site.MiWiFi.Enabled && hasPrimary && ap.ID == primaryAP.ID
+			if isPrimaryGateway || (apIP != "" && ips[apIP]) {
+				addIP(apIP)
+				addMAC(ap.MAC)
+			}
+		}
+	}
+	return ips, macs
+}
+
+func pruneGatewayRouterClients(byMAC map[string]*ClientTelemetry, routerIPs, routerMACs map[string]bool) {
+	for mac, c := range byMAC {
+		normMAC := strings.ToUpper(sysx.NormalizeMAC(mac))
+		if routerMACs[mac] || (normMAC != "" && routerMACs[normMAC]) {
+			delete(byMAC, mac)
+			continue
+		}
+		if c != nil && c.IP != "" && routerIPs[strings.TrimSpace(c.IP)] {
+			delete(byMAC, mac)
+		}
+	}
 }
 
 func ipToUint32(s string) uint32 {

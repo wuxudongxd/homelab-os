@@ -3,6 +3,7 @@ package miwifi
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -13,7 +14,10 @@ import (
 	"homelab-agent/internal/model"
 )
 
-var reMiIODID = regexp.MustCompile(`(?i)(?:^|[_-])miio(\d{5,})(?:$|[_-])`)
+var (
+	reMiIODID   = regexp.MustCompile(`(?i)(?:^|[_-])miio(\d{5,})(?:$|[_-])`)
+	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+)
 
 // BuildGatewayRouterTelemetry projects a MiWiFi Snapshot into the canonical telemetry struct.
 // Missing hardware metrics (such as temperature when the router reports 0) stay nil, never fabricated.
@@ -43,9 +47,18 @@ func BuildGatewayRouterTelemetry(snap Snapshot, site *config.SiteConfig, hostUpl
 		MLOSupport:    snap.MLOSupport,
 		MLOEnabled:    snap.MLOEnabled,
 		PortForwards:  len(snap.PortForwards),
-		DMZEnabled:    snap.DMZEnabled,
-		UPnPEnabled:   snap.UPnP.Enabled,
-		QoSEnabled:    snap.QoS.Enabled,
+	}
+	if snap.DMZKnown {
+		v := snap.DMZEnabled
+		out.DMZEnabled = &v
+	}
+	if snap.UPnP.Known {
+		v := snap.UPnP.Enabled
+		out.UPnPEnabled = &v
+	}
+	if snap.QoS.Known {
+		v := snap.QoS.Enabled
+		out.QoSEnabled = &v
 	}
 
 	applyStatusTelemetry(out, snap)
@@ -124,6 +137,9 @@ func applyWANTelemetry(out *model.GatewayRouterTelemetry, wan *RouterWAN) {
 	out.WANGateway = wan.Gateway
 	out.WANIPv6 = wan.IPv6Prefix
 	out.IPv6Enabled = wan.IPv6Enabled
+	if priv, ok := isPrivateOrCGNATIPv4(wan.IPv4); ok {
+		out.WanIsPrivate = &priv
+	}
 	if wan.UptimeSec > 0 {
 		v := wan.UptimeSec
 		out.WANUptimeSec = &v
@@ -232,11 +248,16 @@ func BuildClientTelemetries(snap Snapshot, site *config.SiteConfig, haLabels map
 		}
 		hostname := firstNonEmpty(cl.Name, cl.OriginName, cl.IP, cl.MAC)
 		iface := cl.Iface
-		if iface == "" {
-			if cl.Band == "wired" {
+		if cl.Online && iface == "" {
+			switch cl.Band {
+			case "wired":
 				iface = lanIface
-			} else {
+			case "2.4g":
+				iface = "wl1"
+			case "5g":
 				iface = "wl0"
+			case "iot":
+				iface = "wl14"
 			}
 		}
 		ssid := resolveClientSSID(cl.Band, ssid24, ssid5)
@@ -373,14 +394,11 @@ func (idx haModelIndex) match(name, originName string) (insights.HADeviceLabel, 
 		if lbl, ok := idx.uniqueByModel[norm]; ok {
 			return lbl, true
 		}
-		if base, _, found := strings.Cut(norm, " miio"); found {
-			if lbl, ok := idx.uniqueByModel[strings.TrimSpace(base)]; ok {
-				return lbl, true
-			}
-		}
-		if base, _, found := strings.Cut(norm, " mibt"); found {
-			if lbl, ok := idx.uniqueByModel[strings.TrimSpace(base)]; ok {
-				return lbl, true
+		for _, suffix := range []string{" miio", " mibt", " miap"} {
+			if base, _, found := strings.Cut(norm, suffix); found {
+				if lbl, ok := idx.uniqueByModel[strings.TrimSpace(base)]; ok {
+					return lbl, true
+				}
 			}
 		}
 	}
@@ -398,7 +416,7 @@ func normalizeModelToken(s string) string {
 
 func radioSSIDs(snap Snapshot) (ssid24, ssid5 string) {
 	for _, r := range snap.Radios {
-		if r.SSID == "" {
+		if r.IsGuest || r.SSID == "" {
 			continue
 		}
 		if strings.Contains(r.Band, "5") {
@@ -570,6 +588,14 @@ func round1(v float64) float64 { return math.Round(v*10) / 10 }
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
 func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
+
+func isPrivateOrCGNATIPv4(ipStr string) (bool, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
+	if err != nil || !addr.Is4() {
+		return false, false
+	}
+	return addr.IsPrivate() || cgnatPrefix.Contains(addr) || addr.IsLoopback() || addr.IsLinkLocalUnicast(), true
+}
 
 func maxInt64(a, b int64) int64 {
 	if a > b {

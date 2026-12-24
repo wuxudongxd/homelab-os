@@ -84,6 +84,7 @@ const page = (
 const PAGES: SearchItem[] = [
   page("dashboard", tr("网络概览"), { module: "overview" }, tr("network dashboard 概览 首页")),
   page("topology", tr("拓扑与户型"), { module: "topology", tab: "flow" }, tr("topology 拓扑 户型图 热力图")),
+  page("network-access", tr("网络与远程"), { module: "topology", tab: "access" }, tr("network access tailscale derp caddy authelia https sso 远程 内网穿透")),
   page("clients", tr("在线终端"), { module: "clients", tab: "list" }, tr("clients 设备 终端")),
   page("hardware", tr("端口与硬件"), { module: "hardware", tab: "ports" }, tr("hardware 网口 机箱 风扇 wan 事件 重拨")),
   page("radio", tr("射频遥测"), { module: "hardware", tab: "radio" }, tr("wi-fi wifi 信道 蓝牙 中枢 bluetooth")),
@@ -101,7 +102,7 @@ const PAGES: SearchItem[] = [
   page("files", tr("文件浏览"), { module: "drive", tab: "files" }, tr("drive files 文件 共享")),
   page("mounts", tr("挂载状态"), { module: "drive", tab: "usage" }, tr("drive mount 挂载")),
   page("settings-plugins", tr("系统设置与服务"), { module: "settings" }, tr("settings 设置 服务 重启 通知 webhook telegram 暴露 端口转发 upnp sqm")),
-  page("settings-remote", tr("远程与 HTTPS"), { module: "settings", tab: "vpn" }, tr("settings 设置 远程 https tailscale")),
+  page("settings-remote", tr("远程与 HTTPS"), { module: "settings", tab: "vpn" }, tr("settings 设置 远程 vpn tailscale")),
   page("settings-console", tr("外观与关于"), { module: "settings", tab: "system" }, tr("settings 设置 主题 外观 版本")),
 ];
 
@@ -115,6 +116,7 @@ interface QuickModule {
 const QUICK_MODULES: QuickModule[] = [
   { id: "page:dashboard", label: tr("网络概览"), icon: IconHome, target: { kind: "page", module: "overview" } },
   { id: "page:topology", label: tr("拓扑与户型"), icon: IconTopology, target: { kind: "page", module: "topology", tab: "flow" } },
+  { id: "page:network-access", label: tr("网络与远程"), icon: IconNetwork, target: { kind: "page", module: "topology", tab: "access" } },
   { id: "page:clients", label: tr("在线终端"), icon: IconLaptop, target: { kind: "page", module: "clients", tab: "list" } },
   { id: "page:hardware", label: tr("端口与硬件"), icon: IconCpu, target: { kind: "page", module: "hardware", tab: "ports" } },
   { id: "page:radio", label: tr("射频遥测"), icon: IconRadio, target: { kind: "page", module: "hardware", tab: "radio" } },
@@ -179,6 +181,7 @@ function filterPagesByCapabilities(caps: PlatformCapabilities): SearchItem[] {
       if (!showPolicy) return [];
       return [{ ...item, target: { kind: "page", module: "policy", tab: policyTab } }];
     }
+    if (item.id === "page:network-access" && !caps.tailscale && !caps.caddyRoutes) return [];
     if (item.id === "page:settings-remote" && !caps.tailscale) return [];
     if (item.id === "page:rules" && !caps.mihomoRuleProviders && !caps.nikkiRules) return [];
     if (item.id === "page:dhcp" && !caps.staticDhcpRead && !caps.staticDhcpWrite) return [];
@@ -190,6 +193,7 @@ function filterQuickModulesByCapabilities(caps: PlatformCapabilities): QuickModu
   const showPolicy = caps.zoneFirewall || caps.devicePause || hasDevicePolicyRules(caps);
   const policyTab = resolvePolicyTab("zones", caps);
   return QUICK_MODULES.flatMap((mod): QuickModule[] => {
+    if (mod.id === "page:network-access" && !caps.tailscale && !caps.caddyRoutes) return [];
     if (mod.id === "page:policy") {
       if (!showPolicy) return [];
       return [{ ...mod, target: { kind: "page", module: "policy", tab: policyTab } }];

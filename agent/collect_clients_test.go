@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"homelab-agent/internal/miwifi"
 )
 
 func TestLeaselessClientsStayWhileAssociated(t *testing.T) {
@@ -45,5 +47,47 @@ func TestLeaselessClientsStayWhileAssociated(t *testing.T) {
 	}
 	if c := byMAC[moved]; c == nil || c.IP != "192.0.2.75" {
 		t.Errorf("the reachable address must win over the old one: %+v", c)
+	}
+}
+
+func TestGatewayRouterExcludedFromNeighborsAndPruned(t *testing.T) {
+	installTestSite(t)
+	site := activeSite()
+	const (
+		routerMAC = "02:00:00:00:00:AA"
+		wanMAC    = "02:00:00:00:00:BB"
+		clientMAC = "02:00:00:00:00:81"
+	)
+	neigh := site.GatewayIP + " lladdr " + routerMAC + " REACHABLE\n" +
+		"192.0.2.81 lladdr " + clientMAC + " REACHABLE\n"
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ip"), []byte("#!/bin/sh\ncat <<'EOF'\n"+neigh+"EOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	byMAC := map[string]*ClientTelemetry{}
+	mergeIPv4Neighbors(byMAC, nil, nil, nil, site)
+	if byMAC[routerMAC] != nil {
+		t.Fatalf("gateway router IP %s must never be added as a leaseless LAN client: %+v", site.GatewayIP, byMAC[routerMAC])
+	}
+	if byMAC[clientMAC] == nil || byMAC[clientMAC].IP != "192.0.2.81" {
+		t.Fatalf("normal reachable LAN client must still be kept: %+v", byMAC[clientMAC])
+	}
+
+	// Verify pruneGatewayRouterClients removes router identities by IP, LAN MAC, or WAN MAC.
+	byMAC[routerMAC] = &ClientTelemetry{MAC: routerMAC, IP: site.GatewayIP, Online: true}
+	byMAC[wanMAC] = &ClientTelemetry{MAC: wanMAC, IP: "192.0.2.99", Online: true}
+	routerIPs, routerMACs := gatewayRouterIdentities(site, miwifi.Snapshot{
+		LANIP:  site.GatewayIP,
+		LANMAC: routerMAC,
+		WAN:    &miwifi.RouterWAN{MAC: wanMAC},
+	}, true)
+	pruneGatewayRouterClients(byMAC, routerIPs, routerMACs)
+	if byMAC[routerMAC] != nil || byMAC[wanMAC] != nil {
+		t.Fatalf("router LAN/WAN identities must be pruned from byMAC: %+v", byMAC)
+	}
+	if byMAC[clientMAC] == nil {
+		t.Fatalf("real client must survive gateway pruning")
 	}
 }

@@ -18,7 +18,7 @@ import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import { fetchZoneFirewall, type ZoneFirewallRule } from "../../engine/policy6Api";
 import { HardwareGlyph } from "../HardwareGlyph";
-import { GatewaySecurityCard } from "../gateway/GatewaySecurityCard";
+import { isInfrastructureClient } from "../../lib/clientGuards";
 import { DevicePauseControls } from "../control/DevicePauseControls";
 import { useControlStatus } from "../control/controlHooks";
 import { deviceControl, deviceControlState, formatRemaining, modeLabel } from "../control/controlModel";
@@ -41,6 +41,9 @@ const selectPolicySlice = (s: TelemetryState) => ({
   platformMode: s.snap.platformMode,
   capabilities: s.snap.capabilities,
   gatewayRouter: s.snap.gatewayRouter,
+  router: s.snap.router,
+  apNodes: s.snap.apNodes,
+  specialNodes: s.snap.specialNodes,
   clients: s.snap.clients,
   firewallRules: s.snap.firewallRules,
 });
@@ -51,6 +54,7 @@ function DevicePauseOnlyTab({
   clients,
   caps,
   gatewayRouter,
+  infraSnap,
   selectedMac,
   onSelectMac,
   onOpenNetworkAccess,
@@ -60,6 +64,7 @@ function DevicePauseOnlyTab({
   clients: ClientDevice[];
   caps: PlatformCapabilities;
   gatewayRouter?: GatewayRouterTelemetry;
+  infraSnap: Pick<NetworkSnapshot, "router" | "gatewayRouter" | "apNodes" | "specialNodes">;
   selectedMac: string;
   onSelectMac: (mac: string) => void;
   onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
@@ -72,6 +77,7 @@ function DevicePauseOnlyTab({
     return [...clients]
       .filter((c) => {
         if (!c.mac) return false;
+        if (isInfrastructureClient(c, infraSnap)) return false;
         if (!q) return true;
         return (
           (c.alias || c.name).toLowerCase().includes(q) ||
@@ -87,22 +93,53 @@ function DevicePauseOnlyTab({
         if (a.online !== b.online) return a.online ? -1 : 1;
         return (a.alias || a.name).localeCompare(b.alias || b.name, "zh-CN");
       });
-  }, [clients, control, search]);
+  }, [clients, control, infraSnap, search]);
 
   const activeClient =
     sortedClients.find((c) => c.mac.toUpperCase() === selectedMac.toUpperCase()) ?? sortedClients[0] ?? null;
   const pausedDevices = control?.devices ?? [];
 
+  const exposureItems: Array<{ label: string; value: string; tone?: string }> = [];
+  if (gatewayRouter) {
+    exposureItems.push({
+      label: tr("端口转发"),
+      value: typeof gatewayRouter.portForwards === "number" ? tr("{0} 条", gatewayRouter.portForwards) : "—",
+    });
+    if (typeof gatewayRouter.upnpEnabled === "boolean") {
+      exposureItems.push({
+        label: "UPnP",
+        value: gatewayRouter.upnpEnabled ? tr("已开启") : tr("已关闭"),
+        tone: gatewayRouter.upnpEnabled ? "text-[var(--u5-warn)]" : "text-[var(--u5-ok)]",
+      });
+    }
+    if (typeof gatewayRouter.dmzEnabled === "boolean") {
+      exposureItems.push({
+        label: "DMZ",
+        value: gatewayRouter.dmzEnabled ? tr("已开启") : tr("已关闭"),
+        tone: gatewayRouter.dmzEnabled ? "text-[var(--u5-bad)]" : "text-[var(--u5-ok)]",
+      });
+    }
+  }
+  const exposureGridCls =
+    exposureItems.length >= 3 ? "grid-cols-3" : exposureItems.length === 2 ? "grid-cols-2" : "grid-cols-1";
+
   const exposureCard =
     (caps.portForwardsRead || caps.upnpRead) && gatewayRouter ? (
       <section className="u5-m-card flex flex-col gap-2.5 p-4 md:border md:border-[var(--u5-hairline)] md:shadow-none">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-            {tr("主路由端口与暴露摘要")}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+              {tr("主路由端口与暴露摘要")}
+            </span>
+            {gatewayRouter.wanIsPrivate === true && (
+              <span className="u5-badge bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]">
+                {tr("光猫 NAT 后")}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2.5">
             <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-              {gatewayRouter.name || gatewayRouter.model}
+              {gatewayRouter.model || gatewayRouter.name}
             </span>
             {onOpenNetworkAccess && (
               <button
@@ -116,36 +153,34 @@ function DevicePauseOnlyTab({
             )}
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-3 text-[length:var(--u5-fs-sm)]">
-          <div className="min-w-0">
-            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("端口转发")}</div>
-            <div className="u5-mono mt-0.5 font-semibold text-[var(--u5-ink)]">
-              {typeof gatewayRouter.portForwards === "number" ? tr("{0} 条", gatewayRouter.portForwards) : "—"}
+        <div className={`grid ${exposureGridCls} gap-3 text-[length:var(--u5-fs-sm)]`}>
+          {exposureItems.map((item) => (
+            <div key={item.label} className="min-w-0">
+              <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{item.label}</div>
+              <div className={`u5-mono mt-0.5 font-semibold ${item.tone ?? "text-[var(--u5-ink)]"}`}>
+                {item.value}
+              </div>
             </div>
-          </div>
-          <div className="min-w-0">
-            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">UPnP</div>
-            <div className="u5-mono mt-0.5 font-semibold text-[var(--u5-ink)]">
-              {gatewayRouter.upnpEnabled === undefined
-                ? "—"
-                : gatewayRouter.upnpEnabled
-                  ? tr("已开启")
-                  : tr("已关闭")}
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">DMZ</div>
-            <div className="u5-mono mt-0.5 font-semibold text-[var(--u5-ink)]">
-              {gatewayRouter.dmzEnabled === undefined
-                ? "—"
-                : gatewayRouter.dmzEnabled
-                  ? tr("已开启")
-                  : tr("已关闭")}
-            </div>
-          </div>
+          ))}
         </div>
       </section>
     ) : null;
+
+  const gatewayAccessLink = onOpenNetworkAccess ? (
+    <section className="u5-m-card flex flex-wrap items-center justify-between gap-3 p-4 md:border md:border-[var(--u5-hairline)] md:shadow-none">
+      <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
+        {tr("HTTPS 网关与远程访问")}
+      </span>
+      <button
+        type="button"
+        onClick={() => onOpenNetworkAccess("gateway")}
+        className="u5-btn u5-btn-secondary"
+      >
+        <span>{tr("前往网络与远程")}</span>
+        <ArrowUpRight size={13} />
+      </button>
+    </section>
+  ) : null;
 
   const controlDetail = activeClient ? (
     <section className="u5-m-card u5-detail-card flex w-full max-w-[740px] flex-col gap-3 p-4 md:border md:border-[var(--u5-hairline)] md:p-5 md:shadow-none">
@@ -240,7 +275,7 @@ function DevicePauseOnlyTab({
         {mobilePolicyNav}
         {controlDetail}
         {exposureCard}
-        <GatewaySecurityCard />
+        {gatewayAccessLink}
         <section className="u5-m-card flex flex-col gap-2 overflow-hidden p-3">
           <div className="flex items-center justify-between px-1">
             <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{tr("终端列表")}</span>
@@ -288,9 +323,7 @@ function DevicePauseOnlyTab({
       <div className="u5-pane-scroll flex min-h-0 min-w-0 flex-col items-start gap-4 px-6 py-5">
         {controlDetail}
         {exposureCard && <div className="w-full max-w-[740px]">{exposureCard}</div>}
-        <div className="w-full max-w-[740px]">
-          <GatewaySecurityCard />
-        </div>
+        {gatewayAccessLink && <div className="w-full max-w-[740px]">{gatewayAccessLink}</div>}
       </div>
     </div>
   );
@@ -309,6 +342,15 @@ export function PolicyV5({ snap, subTab, initialMac = "", onSubTabChange, onOpen
   const caps = resolveCapabilities(snap ?? storeSlice);
   const clients = snap ? snap.clients : storeSlice.clients;
   const gatewayRouter = snap ? snap.gatewayRouter : storeSlice.gatewayRouter;
+  const infraSnap = useMemo(
+    () => ({
+      router: snap ? snap.router : storeSlice.router,
+      gatewayRouter,
+      apNodes: snap ? snap.apNodes : storeSlice.apNodes,
+      specialNodes: snap ? snap.specialNodes : storeSlice.specialNodes,
+    }),
+    [snap, storeSlice.router, gatewayRouter, storeSlice.apNodes, storeSlice.specialNodes],
+  );
   const compact = useCompactLayout();
   const [zoneRead, setZoneRead] = useState<"loading" | "ok" | "failed">("loading");
   const [zoneRules, setZoneRules] = useState<ZoneFirewallRule[]>([]);
@@ -394,6 +436,7 @@ export function PolicyV5({ snap, subTab, initialMac = "", onSubTabChange, onOpen
           clients={clients}
           caps={caps}
           gatewayRouter={gatewayRouter}
+          infraSnap={infraSnap}
           selectedMac={selectedMac}
           onSelectMac={setSelectedMac}
           onOpenNetworkAccess={onOpenNetworkAccess}

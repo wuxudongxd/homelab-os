@@ -25,6 +25,7 @@ export function ClientDetailLogsPanel({
   apNodes,
   tab,
   flows,
+  showDnsStream = true,
   windowKey: controlledWindow,
   onWindowChange,
   onOpenFlows,
@@ -33,6 +34,7 @@ export function ClientDetailLogsPanel({
   apNodes?: ApRadioNode[];
   tab: Exclude<ClientModalTab, "overview">;
   flows: LiveFlow[];
+  showDnsStream?: boolean;
   windowKey?: AuditWindow;
   onWindowChange?: (next: AuditWindow) => void;
   onOpenFlows?: (query: string) => void;
@@ -70,7 +72,7 @@ export function ClientDetailLogsPanel({
     else setLocalWindows((prev) => ({ ...prev, event: next }));
   };
 
-  const dnsStream = useClientDnsStream(tab === "live", client.ip || "", client.mac || "");
+  const dnsStream = useClientDnsStream(tab === "live" && showDnsStream, client.ip || "", client.mac || "");
 
   useEffect(() => {
     setAuditState({ result: null, loading: false, error: null });
@@ -196,6 +198,7 @@ export function ClientDetailLogsPanel({
     <ClientFlowLogSection
       client={client}
       deviceLiveFlows={deviceLiveFlows}
+      showDnsStream={showDnsStream}
       dnsRowsCount={dnsStream.dnsRows.length}
       filteredDnsRows={dnsStream.filteredDnsRows}
       dnsPaused={dnsStream.dnsPaused}

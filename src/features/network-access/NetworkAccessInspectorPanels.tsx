@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { tr } from "../../i18n/index.ts";
-import { fmtBytes, isValidNum } from "../../lib/format.ts";
+import { fmtBytes, fmtGb, fmtTime, isValidNum } from "../../lib/format.ts";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
 import {
   IconArrowUpRight,
@@ -17,12 +17,15 @@ import type {
   NetworkSnapshot,
 } from "../../types/network";
 import {
+  activeCerts,
   caddyAuthLabel,
+  caddyAuthTone,
   computeProxySharePct,
   countCaddyAuthBreakdown,
   derpBarPct,
   filterCaddyRoutes,
   formatRelativeSeen,
+  formatRouterPortStatus,
   getNonDerpPeers,
   inferPeerGlyphKind,
   inferSpecialGlyphKind,
@@ -31,7 +34,9 @@ import {
   peerLinkLabel,
   peerLinkTone,
   pickBestDerp,
+  resolveExposureSummary,
   safeHttpsHref,
+  sanitizeCanvasLabel,
   summarizeRouterBandCounts,
   type CaddyRouteFilter,
 } from "./networkAccessModel";
@@ -46,13 +51,22 @@ function toneBadgeClass(tone: "ok" | "blue" | "warn" | "bad" | "muted"): string 
 
 export function TailscaleInspectorPanel({
   access,
+  loaded,
   onSwitchInspect,
 }: {
   access: NetworkAccessPayload;
+  loaded: boolean;
   onSwitchInspect: (target: NetworkAccessInspectTarget) => void;
 }) {
   const peers = useMemo(() => getNonDerpPeers(access.tailscale.peers), [access.tailscale.peers]);
   const bestDerp = useMemo(() => pickBestDerp(access), [access]);
+  const lockLabel = !loaded
+    ? "—"
+    : access.architecture.tailnetLock
+      ? isValidNum(access.architecture.tailnetLockTrustedKeys)
+        ? tr("已启用 ({0} 密钥)", access.architecture.tailnetLockTrustedKeys)
+        : tr("已启用")
+      : tr("未启用");
 
   return (
     <>
@@ -74,16 +88,16 @@ export function TailscaleInspectorPanel({
         <div className="na-kv">
           <span className="na-kv-label">{tr("路由模式")}</span>
           <span className="na-kv-val">
-            {access.architecture.subnetRouting
-              ? tr("子网路由已开启")
-              : tr("仅网关 / 无子网路由")}
+            {!loaded
+              ? "—"
+              : access.architecture.subnetRouting
+                ? tr("子网路由已开启")
+                : tr("仅网关 / 无子网路由")}
           </span>
         </div>
         <div className="na-kv">
           <span className="na-kv-label">Tailnet Lock</span>
-          <span className="na-kv-val">
-            {access.architecture.tailnetLock ? tr("已启用") : tr("未启用")}
-          </span>
+          <span className="na-kv-val">{lockLabel}</span>
         </div>
         {access.tailscale.version && (
           <div className="na-kv">
@@ -126,13 +140,14 @@ export function TailscaleInspectorPanel({
           <div className="na-list">
             {peers.map((peer) => {
               const seen = !peer.online ? formatRelativeSeen(peer.lastSeen) : "";
-              const hasBytes = isValidNum(peer.txBytes) || isValidNum(peer.rxBytes);
+              const hasBytes = isValidNum(peer.rxBytes) || isValidNum(peer.txBytes);
+              // Client/peer perspective (matching ClientsV5): gateway RxBytes = peer upload (↑), gateway TxBytes = peer download (↓)
               return (
                 <div key={`${peer.hostName}-${peer.ip ?? ""}`} className="na-row">
                   <div className="na-row-main">
                     <HardwareGlyph kind={inferPeerGlyphKind(peer)} size="xs" />
                     <div className="na-row-text">
-                      <span className="na-row-title">{peer.hostName}</span>
+                      <span className="na-row-title">{sanitizeCanvasLabel(peer.hostName)}</span>
                       <span className="na-row-sub">
                         {peer.ip || peer.os || "—"}
                         {seen ? `  ${seen}` : ""}
@@ -144,9 +159,9 @@ export function TailscaleInspectorPanel({
                       {peerLinkLabel(peer)}
                     </span>
                     {hasBytes && (
-                      <span className="na-traffic">
-                        <span className="na-traffic-up">{`↑${fmtBytes(peer.txBytes)}`}</span>
-                        <span className="na-traffic-down">{`↓${fmtBytes(peer.rxBytes)}`}</span>
+                      <span className="na-traffic" title={tr("终端上传 / 下载流量")}>
+                        <span className="na-traffic-up">{`↑${fmtBytes(peer.rxBytes)}`}</span>
+                        <span className="na-traffic-down">{`↓${fmtBytes(peer.txBytes)}`}</span>
                       </span>
                     )}
                   </div>
@@ -160,10 +175,12 @@ export function TailscaleInspectorPanel({
       <section className="na-sec">
         <div className="na-sec-head">
           <span className="na-sec-title">
-            {tr("Serve 隧道 ({0})", access.tailscale.serves.length)}
+            {loaded ? tr("Serve 隧道 ({0})", access.tailscale.serves.length) : tr("Serve 隧道")}
           </span>
         </div>
-        {access.tailscale.serves.length === 0 ? (
+        {!loaded ? (
+          <div className="na-empty">—</div>
+        ) : access.tailscale.serves.length === 0 ? (
           <div className="na-empty">{tr("未配置 Tailscale Serve 端口映射")}</div>
         ) : (
           <div className="na-list">
@@ -189,7 +206,13 @@ export function TailscaleInspectorPanel({
 
 const DEFAULT_DERP_VISIBLE = 8;
 
-export function DerpInspectorPanel({ access }: { access: NetworkAccessPayload }) {
+export function DerpInspectorPanel({
+  access,
+  loaded,
+}: {
+  access: NetworkAccessPayload;
+  loaded: boolean;
+}) {
   const [revealEndpoint, setRevealEndpoint] = useState(false);
   const [showAllRegions, setShowAllRegions] = useState(false);
   const nc = access.netcheck;
@@ -216,13 +239,13 @@ export function DerpInspectorPanel({ access }: { access: NetworkAccessPayload })
       <section className="na-sec">
         <div className="na-sec-head">
           <span className="na-sec-title">{tr("NAT 穿透与协议栈")}</span>
-          <span className={`u5-badge ${nc.available ? "na-badge-ok" : "na-badge-muted"}`}>
-            {nc.available ? tr("探测可用") : tr("未探测")}
+          <span className={`u5-badge ${!loaded ? "na-badge-muted" : nc.available ? "na-badge-ok" : "na-badge-muted"}`}>
+            {!loaded ? "—" : nc.available ? tr("探测可用") : tr("未探测")}
           </span>
         </div>
         <div className="na-kv">
           <span className="na-kv-label">{tr("NAT 类型")}</span>
-          <span className="na-kv-val">{natTypeLabel(nc.natType)}</span>
+          <span className="na-kv-val">{loaded ? natTypeLabel(nc.natType) : "—"}</span>
         </div>
         <div className="na-kv">
           <span className="na-kv-label">{tr("协议支持")}</span>
@@ -253,9 +276,11 @@ export function DerpInspectorPanel({ access }: { access: NetworkAccessPayload })
       <section className="na-sec">
         <div className="na-sec-head">
           <span className="na-sec-title">{tr("DERP 区域延迟对比")}</span>
-          <span className="na-kv-label">{tr("{0} 个区域", regions.length)}</span>
+          <span className="na-kv-label">{loaded ? tr("{0} 个区域", regions.length) : "—"}</span>
         </div>
-        {regions.length === 0 ? (
+        {!loaded ? (
+          <div className="na-empty">—</div>
+        ) : regions.length === 0 ? (
           <div className="na-empty">{tr("暂无 DERP 延迟探测结果")}</div>
         ) : (
           <div className="flex flex-col gap-1">
@@ -308,7 +333,7 @@ export function DerpInspectorPanel({ access }: { access: NetworkAccessPayload })
           <div className="na-dns-col">
             <span className="na-dns-col-title">{tr("Split DNS 解析")}</span>
             <span className="na-dns-line">
-              {access.dns.running ? tr("运行中") : tr("未运行")}
+              {!loaded ? "—" : access.dns.running ? tr("运行中") : tr("未运行")}
             </span>
             <span className="na-dns-line">{access.dns.domain || "—"}</span>
             <span className="na-dns-line">{access.dns.targetIp || "—"}</span>
@@ -319,29 +344,42 @@ export function DerpInspectorPanel({ access }: { access: NetworkAccessPayload })
   );
 }
 
-export function GatewayInspectorPanel({ access }: { access: NetworkAccessPayload }) {
+export function GatewayInspectorPanel({
+  access,
+  loaded,
+}: {
+  access: NetworkAccessPayload;
+  loaded: boolean;
+}) {
   const [filter, setFilter] = useState<CaddyRouteFilter>("all");
   const [query, setQuery] = useState("");
+  const liveCerts = useMemo(() => activeCerts(access.certs), [access.certs]);
+  const orphanedCerts = useMemo(() => access.certs.filter((c) => c.orphaned), [access.certs]);
   const breakdown = useMemo(() => countCaddyAuthBreakdown(access.caddy.routes), [access.caddy.routes]);
   const filteredRoutes = useMemo(
     () => filterCaddyRoutes(access.caddy.routes, filter, query),
     [access.caddy.routes, filter, query],
   );
+  const inboundContainer = access.architecture.inboundRelayContainer;
+  const inboundRunning = access.architecture.inboundRelayRunning;
+  const inboundProto = access.architecture.inboundRelayProto;
 
   return (
     <>
       <section className="na-sec">
         <div className="na-sec-head">
           <span className="na-sec-title">{tr("TLS 证书状态")}</span>
-          <span className={`u5-badge ${access.caddy.running ? "na-badge-ok" : "na-badge-muted"}`}>
-            {access.caddy.running ? tr("反代运行中") : tr("未运行")}
+          <span className={`u5-badge ${!loaded ? "na-badge-muted" : access.caddy.running ? "na-badge-ok" : "na-badge-muted"}`}>
+            {!loaded ? "—" : access.caddy.running ? tr("反代运行中") : tr("未运行")}
           </span>
         </div>
-        {access.certs.length === 0 ? (
+        {!loaded ? (
+          <div className="na-empty">—</div>
+        ) : liveCerts.length === 0 && orphanedCerts.length === 0 ? (
           <div className="na-empty">{tr("未检测到有效 TLS 证书")}</div>
         ) : (
           <div className="na-list">
-            {access.certs.map((cert) => {
+            {liveCerts.map((cert) => {
               const badgeCls =
                 cert.status === "ok"
                   ? "na-badge-ok"
@@ -360,6 +398,14 @@ export function GatewayInspectorPanel({ access }: { access: NetworkAccessPayload
                 </div>
               );
             })}
+            {orphanedCerts.map((cert) => (
+              <div key={`orphan-${cert.domain}`} className="na-row">
+                <div className="na-row-text">
+                  <span className="na-row-sub">{cert.domain}</span>
+                </div>
+                <span className="u5-badge na-badge-muted">{tr("未引用")}</span>
+              </div>
+            ))}
           </div>
         )}
       </section>
@@ -367,29 +413,64 @@ export function GatewayInspectorPanel({ access }: { access: NetworkAccessPayload
       <section className="na-sec">
         <div className="na-sec-head">
           <span className="na-sec-title">{tr("Authelia 单点登录 (24h)")}</span>
-          <span className={`u5-badge ${access.authelia.running ? "na-badge-ok" : "na-badge-muted"}`}>
-            {access.authelia.running ? tr("运行中") : tr("未运行")}
+          <span className={`u5-badge ${!loaded ? "na-badge-muted" : access.authelia.running ? "na-badge-ok" : "na-badge-muted"}`}>
+            {!loaded ? "—" : access.authelia.running ? tr("运行中") : tr("未运行")}
           </span>
         </div>
         <div className="na-stat-strip">
           <div className="na-stat-cell">
-            <span className="na-stat-num">{access.authelia.loginSuccess24h}</span>
+            <span className="na-stat-num">{loaded ? access.authelia.loginSuccess24h : "—"}</span>
             <span className="na-stat-lbl">{tr("登录成功")}</span>
           </div>
           <div className="na-stat-cell">
-            <span className="na-stat-num">{access.authelia.loginFailed24h}</span>
+            <span className="na-stat-num">{loaded ? access.authelia.loginFailed24h : "—"}</span>
             <span className="na-stat-lbl">{tr("登录失败")}</span>
           </div>
           <div className="na-stat-cell">
-            <span className="na-stat-num">{access.authelia.blocked24h}</span>
+            <span className="na-stat-num">{loaded ? access.authelia.blocked24h : "—"}</span>
             <span className="na-stat-lbl">{tr("拦截封禁")}</span>
           </div>
         </div>
+        {loaded && isValidNum(access.authelia.unauthRedirects24h) && (
+          <div className="na-kv">
+            <span className="na-kv-label">{tr("未登录跳转")}</span>
+            <span className="na-kv-val">{access.authelia.unauthRedirects24h}</span>
+          </div>
+        )}
+        {loaded && isValidNum(access.authelia.lastLoginAt) && access.authelia.lastLoginAt > 0 && (
+          <div className="na-kv">
+            <span className="na-kv-label">{tr("最近登录")}</span>
+            <span className="na-kv-val">{fmtTime(access.authelia.lastLoginAt * 1000)}</span>
+          </div>
+        )}
       </section>
+
+      {inboundContainer && (
+        <section className="na-sec">
+          <div className="na-sec-head">
+            <span className="na-sec-title">{tr("入站中继隧道")}</span>
+            <span className={`u5-badge ${inboundRunning ? "na-badge-ok" : "na-badge-muted"}`}>
+              {inboundRunning ? tr("运行中") : tr("已停止")}
+            </span>
+          </div>
+          <div className="na-kv">
+            <span className="na-kv-label">{tr("容器名称")}</span>
+            <span className="na-kv-val">{inboundContainer}</span>
+          </div>
+          {inboundProto && (
+            <div className="na-kv">
+              <span className="na-kv-label">{tr("隧道协议")}</span>
+              <span className="na-kv-val">{inboundProto}</span>
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="na-sec">
         <div className="na-sec-head">
-          <span className="na-sec-title">{tr("Caddy 路由目录 ({0})", breakdown.total)}</span>
+          <span className="na-sec-title">
+            {loaded ? tr("Caddy 路由目录 ({0})", breakdown.total) : tr("反代目录")}
+          </span>
         </div>
         <div className="na-route-filter">
           <div className="u5-search">
@@ -413,18 +494,15 @@ export function GatewayInspectorPanel({ access }: { access: NetworkAccessPayload
             ]}
           />
         </div>
-        {filteredRoutes.length === 0 ? (
+        {!loaded ? (
+          <div className="na-empty">—</div>
+        ) : filteredRoutes.length === 0 ? (
           <div className="na-empty">{tr("无匹配的反代路由")}</div>
         ) : (
           <div className="na-list">
             {filteredRoutes.map((route) => {
               const href = safeHttpsHref(route.host);
-              const authBadgeCls =
-                route.auth === "sso"
-                  ? "na-badge-ok"
-                  : route.auth === "tailnet"
-                    ? "na-badge-blue"
-                    : "na-badge-warn";
+              const authBadgeCls = toneBadgeClass(caddyAuthTone(route.auth));
               return (
                 <div key={route.host} className="na-row">
                   <div className="na-row-text">
@@ -444,6 +522,9 @@ export function GatewayInspectorPanel({ access }: { access: NetworkAccessPayload
                     <span className="na-row-sub">
                       {route.label ? `${route.host} → ${route.upstream}` : route.upstream}
                     </span>
+                    {route.scope && (
+                      <span className="na-route-scope">{tr("例外路径: {0}", route.scope)}</span>
+                    )}
                   </div>
                   <span className={`u5-badge ${authBadgeCls}`}>
                     {caddyAuthLabel(route.auth)}
@@ -461,16 +542,19 @@ export function GatewayInspectorPanel({ access }: { access: NetworkAccessPayload
 export function RouterInspectorPanel({
   snap,
   access,
+  loaded,
   onOpenHardware,
 }: {
   snap: NetworkSnapshot;
   access: NetworkAccessPayload;
+  loaded: boolean;
   onOpenHardware?: () => void;
 }) {
   const gw = snap.gatewayRouter;
   const bands = useMemo(() => summarizeRouterBandCounts(snap), [snap]);
   const ports = gw?.ports ?? [];
   const specialNodes = snap.specialNodes ?? [];
+  const exposure = useMemo(() => resolveExposureSummary(snap, access), [snap, access]);
 
   return (
     <>
@@ -483,7 +567,9 @@ export function RouterInspectorPanel({
         </div>
         <div className="na-kv">
           <span className="na-kv-label">{tr("主路由")}</span>
-          <span className="na-kv-val">{gw?.model || snap.router.model || "—"}</span>
+          <span className="na-kv-val">
+            {sanitizeCanvasLabel(gw?.model || gw?.name || snap.router.model || "—")}
+          </span>
         </div>
         <div className="na-kv">
           <span className="na-kv-label">{tr("管理地址")}</span>
@@ -502,7 +588,7 @@ export function RouterInspectorPanel({
         <div className="na-kv">
           <span className="na-kv-label">IPv6</span>
           <span className="na-kv-val">
-            {gw?.ipv6Enabled ? tr("已启用") : tr("未启用")}
+            {gw ? (gw.ipv6Enabled ? tr("已启用") : tr("未启用")) : "—"}
           </span>
         </div>
       </section>
@@ -547,11 +633,7 @@ export function RouterInspectorPanel({
                   </span>
                 </div>
                 <span className={`u5-badge ${p.linkUp ? "na-badge-ok" : "na-badge-muted"}`}>
-                  {p.linkUp && isValidNum(p.speedMbps)
-                    ? p.speedMbps >= 2500
-                      ? "2.5G"
-                      : `${p.speedMbps}M`
-                    : tr("未连接")}
+                  {formatRouterPortStatus(p)}
                 </span>
               </div>
             ))}
@@ -563,30 +645,54 @@ export function RouterInspectorPanel({
         <div className="na-sec-head">
           <span className="na-sec-title">{tr("公网暴露面基线")}</span>
         </div>
+        {exposure.wanIsPrivate !== undefined && (
+          <div className="na-kv">
+            <span className="na-kv-label">{tr("WAN 位置")}</span>
+            <span className="na-kv-val">
+              {exposure.wanIsPrivate ? tr("位于光猫 NAT 后") : tr("直获公网地址")}
+            </span>
+          </div>
+        )}
         <div className="na-kv">
-          <span className="na-kv-label">{tr("公网暴露端口")}</span>
-          <span className={`u5-badge ${access.architecture.publicExposedPorts === 0 ? "na-badge-ok" : "na-badge-warn"}`}>
-            {access.architecture.publicExposedPorts}
+          <span className="na-kv-label">{tr("主路由端口转发")}</span>
+          <span
+            className={`u5-badge ${
+              !isValidNum(exposure.portForwards)
+                ? "na-badge-muted"
+                : exposure.portForwards === 0
+                  ? "na-badge-ok"
+                  : exposure.wanIsPrivate
+                    ? "na-badge-blue"
+                    : "na-badge-warn"
+            }`}
+          >
+            {isValidNum(exposure.portForwards) ? tr("{0} 条", exposure.portForwards) : "—"}
           </span>
         </div>
-        <div className="na-kv">
-          <span className="na-kv-label">{tr("端口转发规则")}</span>
-          <span className="na-kv-val">
-            {isValidNum(gw?.portForwards) ? String(gw.portForwards) : "—"}
-          </span>
-        </div>
-        <div className="na-kv">
-          <span className="na-kv-label">UPnP</span>
-          <span className="na-kv-val">
-            {gw?.upnpEnabled === undefined ? "—" : gw.upnpEnabled ? tr("已开启") : tr("已关闭")}
-          </span>
-        </div>
-        <div className="na-kv">
-          <span className="na-kv-label">DMZ</span>
-          <span className="na-kv-val">
-            {gw?.dmzEnabled === undefined ? "—" : gw.dmzEnabled ? tr("已开启") : tr("已关闭")}
-          </span>
-        </div>
+        {loaded && (
+          <div className="na-kv">
+            <span className="na-kv-label">{tr("公网暴露端口")}</span>
+            <span className={`u5-badge ${exposure.publicExposed === 0 ? "na-badge-ok" : "na-badge-warn"}`}>
+              {exposure.wanIsPrivate ? tr("0 (光猫 NAT 后)") : String(exposure.publicExposed)}
+            </span>
+          </div>
+        )}
+        {typeof gw?.upnpEnabled === "boolean" && (
+          <div className="na-kv">
+            <span className="na-kv-label">UPnP</span>
+            <span className="na-kv-val">
+              {gw.upnpEnabled ? tr("已开启") : tr("已关闭")}
+            </span>
+          </div>
+        )}
+        {typeof gw?.dmzEnabled === "boolean" && (
+          <div className="na-kv">
+            <span className="na-kv-label">DMZ</span>
+            <span className="na-kv-val">
+              {gw.dmzEnabled ? tr("已开启") : tr("已关闭")}
+            </span>
+          </div>
+        )}
       </section>
 
       {specialNodes.length > 0 && (
@@ -600,7 +706,7 @@ export function RouterInspectorPanel({
                 <div className="na-row-main">
                   <HardwareGlyph kind={inferSpecialGlyphKind(node)} size="xs" />
                   <div className="na-row-text">
-                    <span className="na-row-title">{node.name}</span>
+                    <span className="na-row-title">{sanitizeCanvasLabel(node.name)}</span>
                     <span className="na-row-sub">
                       {node.ip}
                       {isValidNum(node.latencyMs) ? `  ${Math.round(node.latencyMs)} ms` : ""}
@@ -641,9 +747,12 @@ export function MihomoInspectorPanel({
   access: NetworkAccessPayload;
   onOpenProxy?: () => void;
 }) {
-  const proxySharePct = useMemo(() => computeProxySharePct(snap), [snap]);
-  const total24h = snap.traffic24h?.total;
-  const proxy24h = snap.traffic24h?.proxy;
+  const scope = access.architecture.mihomoScope;
+  const isTransparent = scope === "gateway-transparent";
+  const proxySharePct = useMemo(() => (isTransparent ? computeProxySharePct(snap) : null), [isTransparent, snap]);
+  const proxy24hGb = access.architecture.mihomoProxy24hGb;
+  const direct24hGb = access.architecture.mihomoDirect24hGb;
+  const hasExplicit24h = isValidNum(proxy24hGb) || isValidNum(direct24hGb);
 
   return (
     <>
@@ -652,6 +761,12 @@ export function MihomoInspectorPanel({
           <span className="na-sec-title">{tr("NAS 代理内核")}</span>
           <span className={`u5-badge ${snap.mihomo.online ? "na-badge-ok" : "na-badge-muted"}`}>
             {snap.mihomo.online ? tr("运行中") : tr("未运行")}
+          </span>
+        </div>
+        <div className="na-kv">
+          <span className="na-kv-label">{tr("代理范围")}</span>
+          <span className="na-kv-val">
+            {isTransparent ? tr("网关透明代理") : tr("NAS 显式代理")}
           </span>
         </div>
         <div className="na-kv">
@@ -668,33 +783,25 @@ export function MihomoInspectorPanel({
             {isValidNum(snap.mihomo.activeConnections) ? String(snap.mihomo.activeConnections) : "—"}
           </span>
         </div>
-        <div className="na-kv">
-          <span className="na-kv-label">{tr("24h 代理流量占比")}</span>
-          <span className="na-kv-val">
-            {proxySharePct !== null ? `${proxySharePct}%` : "—"}
-          </span>
-        </div>
-        {isValidNum(proxy24h) && isValidNum(total24h) && total24h > 0 && (
-          <div className="na-kv">
-            <span className="na-kv-label">{tr("24h 代理 / 总流量")}</span>
-            <span className="na-kv-val">{`${fmtBytes(proxy24h)} / ${fmtBytes(total24h)}`}</span>
-          </div>
+        {hasExplicit24h ? (
+          <>
+            <div className="na-kv">
+              <span className="na-kv-label">{tr("24h 代理出站")}</span>
+              <span className="na-kv-val">{isValidNum(proxy24hGb) ? fmtGb(proxy24hGb) : "—"}</span>
+            </div>
+            <div className="na-kv">
+              <span className="na-kv-label">{tr("24h 直连放行")}</span>
+              <span className="na-kv-val">{isValidNum(direct24hGb) ? fmtGb(direct24hGb) : "—"}</span>
+            </div>
+          </>
+        ) : (
+          proxySharePct !== null && (
+            <div className="na-kv">
+              <span className="na-kv-label">{tr("24h 代理流量占比")}</span>
+              <span className="na-kv-val">{`${proxySharePct}%`}</span>
+            </div>
+          )
         )}
-      </section>
-
-      <section className="na-sec">
-        <div className="na-sec-head">
-          <span className="na-sec-title">{tr("出站中继容器")}</span>
-          {access.architecture.relayContainer && (
-            <span className={`u5-badge ${access.architecture.relayRunning ? "na-badge-ok" : "na-badge-muted"}`}>
-              {access.architecture.relayRunning ? tr("运行中") : tr("已停止")}
-            </span>
-          )}
-        </div>
-        <div className="na-kv">
-          <span className="na-kv-label">{tr("容器名称")}</span>
-          <span className="na-kv-val">{access.architecture.relayContainer || "—"}</span>
-        </div>
       </section>
 
       {onOpenProxy && (

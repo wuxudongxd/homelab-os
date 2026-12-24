@@ -334,7 +334,10 @@ export function App() {
 
   const handleMobileConsoleNav = useCallback(
     (dest: ConsoleDestination) => {
-      if (dest === "floorplan") selectModule("topology", "floorplan");
+      if (dest === "access") {
+        setNetworkAccessInspect(null);
+        selectModule("topology", "access");
+      } else if (dest === "floorplan") selectModule("topology", "floorplan");
       else if (dest === "hardware") selectModule("hardware", "ports");
       else if (dest === "radio") selectModule("hardware", "radio");
       else if (dest === "policy-zones") selectModule("policy", capabilities.zoneFirewall ? "zones" : "device");

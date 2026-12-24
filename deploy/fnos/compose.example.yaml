@@ -32,10 +32,13 @@ services:
       - /var/log:/host-root:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - /sys:/sys:ro
-      - /sys/devices/virtual/powercap:/sys/devices/virtual/powercap:ro
+      # Mount host powercap outside /sys so Docker/runc OCI maskedPaths does not hide Intel RAPL energy_uj.
+      - /sys/devices/virtual/powercap:/host-powercap:ro
       - /etc/os-release:/etc/os-release:ro
       - /etc/samba:/etc/samba:ro
       - /etc/cron.d:/etc/cron.d:ro
+      # Optional read-only mounts if Gateway files (Authelia db.sqlite3, CoreDNS Corefile, inbound relay config)
+      # reside outside /vol1/1000: mount them :ro and point site.json gatewaySecurity paths to them.
     mem_limit: 512m
     cpus: "1.5"
     pids_limit: 512

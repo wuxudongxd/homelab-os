@@ -326,7 +326,7 @@ function FloorplanSpatialOverlay({
               ) : (
                 <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[var(--u5-hairline)] bg-[var(--u5-surface)]/92 px-1.5 py-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-2)] shadow-xs">
                   <span className="h-2 w-2 rounded-full bg-[var(--u5-ok)]" />
-                  {dev.illumination && <span>{dev.illumination}</span>}
+                  <span>{dev.illumination || tr("已关")}</span>
                 </span>
               )}
             </div>
@@ -480,7 +480,7 @@ export function FloorplanSvgCanvas({
     canvas.width = cw;
     canvas.height = ch;
     ctx.clearRect(0, 0, cw, ch);
-    if (heatBand === "off" || !activeField || !activeField.evalPoint(0, 0, true).bestAp) return;
+    if (isSpatial || heatBand === "off" || !activeField || !activeField.evalPoint(0, 0, true).bestAp) return;
 
     const img = ctx.createImageData(cw, ch);
     const data = img.data;
@@ -521,7 +521,7 @@ export function FloorplanSvgCanvas({
     ctx.drawImage(off, 0, 0);
     ctx.filter = "none";
     ctx.restore();
-  }, [layout, heatBand, activeField]);
+  }, [layout, heatBand, activeField, isSpatial]);
 
   const probeInfo = useMemo(() => {
     if (!probe || apNodes.length === 0) return null;
@@ -643,7 +643,7 @@ export function FloorplanSvgCanvas({
             />
           )}
 
-          {layout.gatewayPin && (() => {
+          {layout.gatewayPin && !primaryApIsBe3600 && (() => {
             const gwPctX = (mmX(layout.gatewayPin.x, metrics) / metrics.vbW) * 100;
             const gwPctY = (mmY(layout.gatewayPin.y, metrics) / metrics.vbH) * 100;
             const gwAlignCls =

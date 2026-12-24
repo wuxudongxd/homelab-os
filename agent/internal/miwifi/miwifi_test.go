@@ -293,7 +293,7 @@ func TestCollectorsFusedClientsPortsRadiosWAN(t *testing.T) {
 		t.Fatalf("unexpected 5G paused client fusion: %+v", phone)
 	}
 	offline := byMAC["02:00:00:00:01:03"]
-	if offline.Online || !offline.FamilyProtected {
+	if offline.Online || !offline.FamilyProtected || offline.Band != "" || offline.Iface != "" {
 		t.Fatalf("unexpected offline protected client fusion: %+v", offline)
 	}
 
@@ -340,7 +340,7 @@ func TestCollectorsFusedClientsPortsRadiosWAN(t *testing.T) {
 		t.Fatalf("DHCP pool mismatch: err=%v pool=%+v", err, pool)
 	}
 	pfs, dmzOn, err := c.FetchPortForwards(ctx)
-	if err != nil || dmzOn || len(pfs) != 2 || pfs[0].Proto != "TCP" || pfs[0].SrcPort != "6881" || pfs[1].Proto != "UDP" {
+	if err != nil || dmzOn == nil || *dmzOn || len(pfs) != 2 || pfs[0].Proto != "TCP" || pfs[0].SrcPort != "6881" || pfs[1].Proto != "UDP" {
 		t.Fatalf("port forwards mismatch: err=%v dmz=%v pfs=%+v", err, dmzOn, pfs)
 	}
 	upnp, err := c.FetchUPnP(ctx)
@@ -348,12 +348,99 @@ func TestCollectorsFusedClientsPortsRadiosWAN(t *testing.T) {
 		t.Fatalf("UPnP mismatch: err=%v upnp=%+v", err, upnp)
 	}
 	qos, err := c.FetchQoS(ctx)
-	if err != nil || qos.Enabled || qos.DownBandMbps != 10000 {
+	if err != nil || !qos.Known || qos.Enabled || qos.DownBandMbps != 10000 {
 		t.Fatalf("QoS mismatch: err=%v qos=%+v", err, qos)
 	}
 	topo, err := c.FetchTopo(ctx)
 	if err != nil || topo.Name != "MainRouter" || topo.Online != 13 {
 		t.Fatalf("Topo mismatch: err=%v topo=%+v", err, topo)
+	}
+}
+
+func TestDMZStatusSemanticsAndWifiDiagGuestAndOfflineHygiene(t *testing.T) {
+	const stok = "12121212121212121212121212121212"
+	var dmzStatus atomic.Int32
+	var dmzFail atomic.Bool
+
+	srv := newMockRouterServer(t, stok, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case strings.Contains(r.URL.Path, "/api/xqsystem/dmz"), strings.Contains(r.URL.Path, "/api/xqnetwork/dmz"):
+			if dmzFail.Load() {
+				http.NotFound(w, r)
+				return true
+			}
+			_, _ = fmt.Fprintf(w, `{"code":0,"status":%d}`, dmzStatus.Load())
+			return true
+		case strings.Contains(r.URL.Path, "/api/xqnetwork/wifi_diag_detail_all"):
+			_, _ = w.Write([]byte(`{"code":0,"info":[
+				{"ifname":"wl1","iftype":1,"ssid":"Router24","status":"1","ax":"1","bandwidth":"20","channel":"6","txpwr":"max","hidden":"0","signal":-94,"channelInfo":{"channel":6,"bandwidth":"20"}},
+				{"ifname":"wl0","iftype":2,"ssid":"Router5G","status":"1","ax":"1","bandwidth":"80","channel":"40","txpwr":"max","hidden":"0","signal":-97,"channelInfo":{"channel":40,"bandwidth":"80"}},
+				{"ifname":"wl14","iftype":3,"enabled":"1","status":"0","ssid":"  LabGuest_0907","hidden":"0"}
+			]}`))
+			return true
+		case strings.Contains(r.URL.Path, "/api/xqnetwork/macbind_info"):
+			_, _ = w.Write([]byte(`{"code":0,"devicelist":[
+				{"mac":"02:00:00:00:01:01","ip":"192.0.2.201","name":"NAS","online":1,"port":0,"tag":2,"authority":{"wan":1},"statistics":{"dev":"eth","upload":"100","download":"200","upspeed":"1","downspeed":"2","online":"100"}},
+				{"mac":"02:00:00:00:01:99","ip":"0.0.0.0","name":"OldServer","online":0,"port":1,"tag":0,"authority":{"wan":1},"statistics":{"dev":"","upload":"0","download":"0","upspeed":"0","downspeed":"0","online":"0"}}
+			],"list":[]}`))
+			return true
+		}
+		return false
+	})
+	defer srv.Close()
+
+	c := NewClient(Config{BaseURL: srv.URL, Password: "ok", ClientMAC: "02:00:00:00:01:09"})
+	ctx := context.Background()
+
+	// DMZ semantics: 0 => false (OFF), 2 => false (blocked by port forwards), 1 => true (ON), error => nil (unknown).
+	for _, tc := range []struct {
+		status int32
+		want   bool
+	}{
+		{0, false},
+		{2, false},
+		{1, true},
+	} {
+		dmzStatus.Store(tc.status)
+		_, dmzOn, err := c.FetchPortForwards(ctx)
+		if err != nil || dmzOn == nil || *dmzOn != tc.want {
+			t.Fatalf("dmz status=%d: got dmzOn=%v err=%v, want %v", tc.status, dmzOn, err, tc.want)
+		}
+	}
+	dmzFail.Store(true)
+	if _, dmzOn, err := c.FetchPortForwards(ctx); err != nil || dmzOn != nil {
+		t.Fatalf("dmz endpoint failure must return nil unknown, got dmzOn=%v err=%v", dmzOn, err)
+	}
+
+	// wifi_diag_detail_all exposes integer iftype=3 guest radio wl14 with status="0" (OFF) & trimmed SSID.
+	radios, _, _, err := c.FetchRadios(ctx)
+	if err != nil || len(radios) != 3 {
+		t.Fatalf("expected 3 radios from wifi_diag_detail_all, got len=%d err=%v", len(radios), err)
+	}
+	if radios[0].WiFiMode != "11ax" || radios[0].IsGuest || radios[1].WiFiMode != "11ax" || radios[1].IsGuest {
+		t.Fatalf("unexpected primary radios from wifi_diag_detail_all: %+v", radios[:2])
+	}
+	guest := radios[2]
+	if !guest.IsGuest || guest.Iface != "wl14" || guest.Enabled || guest.SSID != "LabGuest_0907" {
+		t.Fatalf("unexpected guest radio: %+v", guest)
+	}
+
+	// Historical offline macbind_info client with ip="0.0.0.0" & port=1 must not fabricate IP or 2.4g band.
+	clients, _, err := c.FetchClients(ctx)
+	if err != nil {
+		t.Fatalf("FetchClients failed: %v", err)
+	}
+	var oldSrv *RouterClient
+	for i := range clients {
+		if clients[i].MAC == "02:00:00:00:01:99" {
+			oldSrv = &clients[i]
+		}
+	}
+	if oldSrv == nil {
+		t.Fatalf("expected historical offline client in FetchClients result")
+	}
+	if oldSrv.IP != "" || oldSrv.Band != "" || oldSrv.Iface != "" || oldSrv.Online {
+		t.Fatalf("offline macbind client must omit 0.0.0.0/band/iface, got %+v", *oldSrv)
 	}
 }
 

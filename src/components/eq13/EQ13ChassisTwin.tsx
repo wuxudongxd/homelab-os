@@ -135,14 +135,15 @@ export function EQ13FrontInspector({
     "USB-C": "USB-C (10Gbps)",
     POWER: tr("电源"),
   };
+  const powerW = router?.cpuPowerW ?? router?.powerWatts;
   const extraMap: Record<EQ13FrontKey, string> = {
     "USB3-F": tr("逻辑端口"),
     AUDIO: "TRS 3.5mm",
     "CLR-CMOS": tr("复位针孔"),
     "USB-C": tr("逻辑端口"),
     POWER:
-      typeof router?.cpuPowerW === "number"
-        ? `RAPL ${router.cpuPowerW.toFixed(1)} W / ${router.osVersion || "Linux"}`
+      typeof powerW === "number"
+        ? `RAPL ${powerW.toFixed(1)} W / ${router?.osVersion || "Linux"}`
         : router?.osVersion || "Linux",
   };
   const matchingDevices =
@@ -203,7 +204,7 @@ export function EQ13ChassisTwin({ snap, feed, selectedPortId, onSelectPort }: EQ
   useEffect(() => {
     setExpired(false);
     if (!sampledAt) return;
-    const timeout = window.setTimeout(() => setExpired(true), 7500);
+    const timeout = window.setTimeout(() => setExpired(true), 25_000);
     return () => window.clearTimeout(timeout);
   }, [sampledAt]);
 
@@ -218,16 +219,21 @@ export function EQ13ChassisTwin({ snap, feed, selectedPortId, onSelectPort }: EQ
   const online = !status;
   const ports = online ? snap.ports : [];
   const io = online ? router.hardwareIo : undefined;
-  const watts = online && typeof router.cpuPowerW === "number" ? `${router.cpuPowerW.toFixed(1)} W` : "—";
+  const powerW = online ? (router.cpuPowerW ?? router.powerWatts) : undefined;
+  const watts = typeof powerW === "number" ? `${powerW.toFixed(1)} W` : null;
 
   const lan1 = findEQ13Port(ports, "LAN1");
   const lan2 = findEQ13Port(ports, "LAN2");
   const activeSlot: "LAN1" | "LAN2" | "AC-C8" =
-    selectedPortId && lan1 && selectedPortId.toLowerCase() === lan1.id.toLowerCase()
-      ? "LAN1"
-      : selectedPortId && lan2 && selectedPortId.toLowerCase() === lan2.id.toLowerCase()
-        ? "LAN2"
-        : rearSlot;
+    rearSlot === "AC-C8"
+      ? "AC-C8"
+      : selectedPortId && lan1 && selectedPortId.toLowerCase() === lan1.id.toLowerCase()
+        ? "LAN1"
+        : selectedPortId && lan2 && selectedPortId.toLowerCase() === lan2.id.toLowerCase()
+          ? "LAN2"
+          : isUp(lan1) && !isUp(lan2)
+            ? "LAN1"
+            : rearSlot;
   const activePort = activeSlot === "LAN1" ? lan1 : activeSlot === "LAN2" ? lan2 : undefined;
 
   function pickSocket(id: string) {
@@ -249,7 +255,11 @@ export function EQ13ChassisTwin({ snap, feed, selectedPortId, onSelectPort }: EQ
   const upPortCount = [lan1, lan2].filter((p) => isUp(p)).length;
 
   const layerCards: Array<[EQ13ExplodedLayer, string, string]> = [
-    ["unibody", tr("顶盖散热"), online && cpuTemp != null ? `${Math.round(cpuTemp)}°C / ${watts}` : "—"],
+    [
+      "unibody",
+      tr("顶盖散热"),
+      online && cpuTemp != null ? (watts ? `${Math.round(cpuTemp)}°C / ${watts}` : `${Math.round(cpuTemp)}°C`) : "—",
+    ],
     [
       "board",
       tr("核心主板"),
@@ -277,12 +287,12 @@ export function EQ13ChassisTwin({ snap, feed, selectedPortId, onSelectPort }: EQ
           <button
             type="button"
             className="bk-power"
-            aria-label="AC-C8 85W / CPU RAPL"
+            aria-label={watts ? "AC-C8 85W / CPU RAPL" : "AC-C8 85W"}
             aria-pressed={activeSlot === "AC-C8"}
             onClick={() => setRearSlot("AC-C8")}
           >
             <Zap size={12} />
-            CPU {watts}
+            {watts ? `CPU ${watts}` : "AC 85W"}
           </button>
         )}
         {view !== "exploded" && (view !== "rear" || manual) && (
@@ -397,7 +407,7 @@ export function EQ13ChassisTwin({ snap, feed, selectedPortId, onSelectPort }: EQ
             <div className="bk-inspector">
               <div className="bk-line">
                 <strong>AC-C8 85W</strong>
-                <span>CPU RAPL {watts}</span>
+                <span>{watts ? `CPU RAPL ${watts}` : tr("内置电源")}</span>
               </div>
             </div>
           ) : activePort ? (
@@ -432,7 +442,8 @@ export function EQ13ChassisTwin({ snap, feed, selectedPortId, onSelectPort }: EQ
           <div className="bk-line">
             <strong>Beelink MSC 2.0 / EC</strong>
             <span>
-              CPU {cpuTemp != null ? `${Math.round(cpuTemp)}°C` : "—"} / RAPL {watts}
+              CPU {cpuTemp != null ? `${Math.round(cpuTemp)}°C` : "—"}
+              {watts ? ` / RAPL ${watts}` : ""}
             </span>
           </div>
           <div className="bk-detail">

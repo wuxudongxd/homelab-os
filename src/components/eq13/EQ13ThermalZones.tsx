@@ -1,12 +1,12 @@
 import { tr } from "../../i18n/index.ts";
 import type { ThermalSensor } from "../../types/network";
 
-function tempTone(c: number, maxC?: number): { text: string; bar: string } {
-  const warnAt = maxC && maxC > 0 ? Math.min(maxC, 70) : 65;
-  const badAt = maxC && maxC > 0 ? Math.max(maxC + 10, 75) : 78;
-  if (c >= badAt) return { text: "text-[var(--u5-bad)]", bar: "bg-[var(--u5-bad)]" };
-  if (c >= warnAt) return { text: "text-[var(--u5-warn)]", bar: "bg-[var(--u5-warn)]" };
-  if (c >= 48) return { text: "text-[var(--u5-blue)]", bar: "bg-[var(--u5-blue)]" };
+function tempTone(s: ThermalSensor): { text: string; bar: string } {
+  const isNvme = s.driver.toLowerCase().includes("nvme") || s.id.toLowerCase().includes("nvme");
+  const warnAt = isNvme ? 55 : s.maxC && s.maxC > 0 ? Math.min(s.maxC, 70) : 70;
+  const badAt = isNvme ? 68 : s.critC && s.critC > 0 ? Math.min(s.critC, 82) : 82;
+  if (s.tempC >= badAt) return { text: "text-[var(--u5-bad)]", bar: "bg-[var(--u5-bad)]" };
+  if (s.tempC >= warnAt) return { text: "text-[var(--u5-warn)]", bar: "bg-[var(--u5-warn)]" };
   return { text: "text-[var(--u5-ok)]", bar: "bg-[var(--u5-ok)]" };
 }
 
@@ -32,7 +32,7 @@ export function EQ13ThermalZones({ sensors }: { sensors: ThermalSensor[] }) {
   return (
     <div className="flex flex-col gap-2" role="list" aria-label={tr("算力与传感器")}>
       {valid.map((s) => {
-        const tone = tempTone(s.tempC, s.maxC);
+        const tone = tempTone(s);
         const subText =
           s.subTemps && s.subTemps.length > 0
             ? s.subTemps

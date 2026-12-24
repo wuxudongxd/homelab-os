@@ -182,7 +182,7 @@ func (r *Runtime) BuildGatewayRouterTelemetry(site *config.SiteConfig) *model.Ga
 		}
 		snap = Snapshot{Health: HealthStatus{Configured: hasPW, AuthState: state}}
 	}
-	speed := ReadHostLANSpeedMbps(site.LANInterfaceName())
+	speed := ResolveHostUplinkSpeedMbps(site)
 	return BuildGatewayRouterTelemetry(snap, site, speed)
 }
 
@@ -297,13 +297,64 @@ func (b *RuntimeControlBackend) ListExternallyPaused(ctx context.Context) ([]str
 	return nil, ErrUnconfigured
 }
 
+// ResolveHostUplinkSpeedMbps resolves the negotiated link speed (Mbps) of the
+// host's physical LAN uplink NIC. Virtual bridges such as OVS (e.g. enp2s0-ovs)
+// return EINVAL for sysfs speed, so configured physical UPLINK ports and the
+// underlying physical NIC name are probed first.
+func ResolveHostUplinkSpeedMbps(site *config.SiteConfig) int {
+	return resolveHostUplinkSpeedFrom("/sys/class/net", site)
+}
+
+func resolveHostUplinkSpeedFrom(sysClassNetDir string, site *config.SiteConfig) int {
+	if site == nil {
+		return 0
+	}
+	seen := make(map[string]bool)
+	tryIface := func(iface string) int {
+		iface = strings.TrimSpace(iface)
+		if iface == "" || seen[iface] {
+			return 0
+		}
+		seen[iface] = true
+		return readHostLANSpeedFrom(sysClassNetDir, iface)
+	}
+	for _, p := range site.PhysicalPorts {
+		if strings.EqualFold(strings.TrimSpace(p.Role), "UPLINK") {
+			if spd := tryIface(p.ID); spd > 0 {
+				return spd
+			}
+		}
+	}
+	lanIface := strings.TrimSpace(site.LANInterfaceName())
+	if base, ok := strings.CutSuffix(lanIface, "-ovs"); ok && base != "" {
+		if spd := tryIface(base); spd > 0 {
+			return spd
+		}
+	}
+	if spd := tryIface(lanIface); spd > 0 {
+		return spd
+	}
+	for _, p := range site.PhysicalPorts {
+		if strings.EqualFold(strings.TrimSpace(p.Role), "LAN") {
+			if spd := tryIface(p.ID); spd > 0 {
+				return spd
+			}
+		}
+	}
+	return 0
+}
+
 // ReadHostLANSpeedMbps reads the negotiated link speed (Mbps) of iface from sysfs.
 func ReadHostLANSpeedMbps(iface string) int {
+	return readHostLANSpeedFrom("/sys/class/net", iface)
+}
+
+func readHostLANSpeedFrom(sysClassNetDir, iface string) int {
 	iface = strings.TrimSpace(iface)
 	if iface == "" || strings.ContainsAny(iface, "/\\.") {
 		return 0
 	}
-	raw, err := os.ReadFile(filepath.Join("/sys/class/net", iface, "speed"))
+	raw, err := os.ReadFile(filepath.Join(sysClassNetDir, iface, "speed"))
 	if err != nil {
 		return 0
 	}
