@@ -1,6 +1,8 @@
 import { tr } from "../../i18n/index.ts";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { NetworkSnapshot } from "../../types/network";
+import type { NetworkAccessInspectTarget, NetworkAccessPayload, NetworkSnapshot } from "../../types/network";
+import { fetchNetworkAccess } from "../../engine/api/phase2Api";
+import { resolveCapabilities } from "../../engine/capabilities";
 import { activeAppsOf, createLiveBaseSnapshot, dataVolumes } from "../../engine/liveAdapter";
 import { fetchObservePings, type PingProbeItem } from "../../engine/policy6Api";
 import { pollVisible } from "../../engine/visiblePolling";
@@ -27,6 +29,7 @@ interface OverviewV5Props {
   onOpenDocker: () => void;
   onOpenDrive: () => void;
   onOpenEvents: () => void;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
 }
 
 type OverviewClient = NetworkSnapshot["clients"][number];
@@ -84,6 +87,26 @@ export function OverviewV5(props: OverviewV5Props) {
   const [sidebarTab, setSidebarTab] = useState<"wan1" | "tailscale">("wan1");
   const [wifiBand, setWifiBand] = useState<"2.4G" | "5G">("5G");
   const [pings, setPings] = useState<PingProbeItem[] | null>(null);
+  const [networkAccess, setNetworkAccess] = useState<NetworkAccessPayload | null>(null);
+  const caps = resolveCapabilities(snap);
+  const pollNetworkAccess = caps.tailscale || caps.caddyRoutes;
+
+  useEffect(() => {
+    if (!pollNetworkAccess) return;
+    let ctl: AbortController | undefined;
+    return pollVisible(
+      async () => {
+        ctl = new AbortController();
+        const next = await fetchNetworkAccess(ctl.signal);
+        if (next && !ctl.signal.aborted) {
+          setNetworkAccess(next);
+        }
+      },
+      () => ctl?.abort(),
+      30_000,
+      true,
+    );
+  }, [pollNetworkAccess]);
 
   useEffect(() => {
     let ctl: AbortController | undefined;
@@ -239,7 +262,7 @@ export function OverviewV5(props: OverviewV5Props) {
   const bandWeakCount = measured.filter((c) => isWeakWifiRssi(c.signalDbm)).length;
 
   const shared = {
-    ...props, snap, pings, activeTiles, upPorts, runningDocker, chartSeries, total24hGb, proxySharePct,
+    ...props, snap, pings, networkAccess, activeTiles, upPorts, runningDocker, chartSeries, total24hGb, proxySharePct,
     signalDots, nvmeDrive, sataDrive, usLatency, weakWifiCount: bandWeakCount, clientVolume, volumeText,
   };
   if (compact) return <OverviewMobile {...shared} onlineCount={onlineClients.length} />;

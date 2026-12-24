@@ -3,7 +3,7 @@ import { tr } from "../../i18n/index.ts";
 import { useDeferPageUpdate } from "../../engine/pageUpdate.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconDownload as Download, IconPower as Power, IconSearch as Search } from "./KubaiIcons";
-import type { NetworkSnapshot } from "../../types/network";
+import type { NetworkAccessInspectTarget, NetworkSnapshot } from "../../types/network";
 import type { ThemePreference } from "../../utils/theme";
 import { createLiveBaseSnapshot, sendLiveReboot, sendLiveWanReconnect } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
@@ -11,7 +11,6 @@ import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../stor
 import { isFnosMode, isSettingSectionVisible, resolveCapabilities } from "../../engine/capabilities.ts";
 import { PortForwardPanel } from "../control/PortForwardPanel";
 import { UpnpAudit } from "../control/GatewayControls";
-import { GatewaySecurityCard } from "../gateway/GatewaySecurityCard";
 import { CrontabPanel } from "../tools/CrontabPanel";
 import { SnapshotPanel } from "../tools/SnapshotPanel";
 import { MobileGlassHeader } from "./UniFiPrimitives";
@@ -45,13 +44,14 @@ interface SettingsV5Props {
   section: SettingKey | "main";
   onSelectSection: (section: SettingKey) => void;
   onCloseSection: () => void;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
   snap?: NetworkSnapshot;
   live: boolean;
   themePref: ThemePreference;
   onChangeThemePref: (pref: ThemePreference) => void;
 }
 
-export function SettingsV5({ section, onSelectSection, onCloseSection, snap: snapProp, live, themePref, onChangeThemePref }: SettingsV5Props) {
+export function SettingsV5({ section, onSelectSection, onCloseSection, onOpenNetworkAccess, snap: snapProp, live, themePref, onChangeThemePref }: SettingsV5Props) {
   const storeSlice = useTelemetrySlice(selectSettingsSlice, shallowEqual);
   const snap = useMemo<NetworkSnapshot>(
     () =>
@@ -313,7 +313,7 @@ export function SettingsV5({ section, onSelectSection, onCloseSection, snap: sna
               </>
             }
             crontabSlot={<CrontabPanel writable={caps.crontabWrite} />}
-            gatewaySecuritySlot={<GatewaySecurityCard />}
+            onOpenNetworkAccess={onOpenNetworkAccess}
             systemBackupSlot={systemBackupSlot}
             systemMaintenanceSlot={systemMaintenanceSlot}
           />

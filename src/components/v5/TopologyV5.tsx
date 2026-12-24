@@ -1,15 +1,16 @@
 import { tr } from "../../i18n/index.ts";
 import { useMemo, useState } from "react";
 import { IconSearch as Search } from "./KubaiIcons";
-import type { ClientDevice, NetworkSnapshot } from "../../types/network";
+import type { ClientDevice, NetworkAccessInspectTarget, NetworkSnapshot } from "../../types/network";
 import { createLiveBaseSnapshot } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import { HomeFloorplan } from "../HomeFloorplan";
 import { UniFiFlowTopology, type TopologyGroupBy } from "../UniFiFlowTopology";
+import { NetworkAccessTwinView } from "../../features/network-access/NetworkAccessTwinView";
 import { CapsuleSeg, UniFiCheckbox } from "./UniFiPrimitives";
 
-export type TopologySubTab = "flow" | "floorplan";
+export type TopologySubTab = "flow" | "access" | "floorplan";
 
 const BASE_SNAP = createLiveBaseSnapshot();
 
@@ -25,6 +26,9 @@ const selectTopologySlice = (s: TelemetryState) => ({
   ports: s.snap.ports,
   wanOnline: s.snap.wanOnline,
   freshness: s.snap.freshness,
+  mihomo: s.snap.mihomo,
+  traffic24h: s.snap.traffic24h,
+  tailscale: s.snap.tailscale,
 });
 
 interface TopologyV5Props {
@@ -32,6 +36,8 @@ interface TopologyV5Props {
   subTab: TopologySubTab;
   onSubTabChange: (tab: TopologySubTab) => void;
   onSelectClient: (id: string) => void;
+  initialInspect?: NetworkAccessInspectTarget | null;
+  onOpenProxy?: () => void;
   onOpenHardware?: () => void;
 }
 
@@ -48,7 +54,15 @@ function isApInfra(c: ClientDevice): boolean {
  *   live flowing throughput particles, auto-fit viewport, default hand-pan + trackpad pinch zoom.
  * - Pairs with the 6.0 UniFi 11 left filter sidebar (grouping toggle, band scope, dual Online/Offline checkboxes, search).
  */
-export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectClient, onOpenHardware }: TopologyV5Props) {
+export function TopologyV5({
+  snap: snapProp,
+  subTab,
+  onSubTabChange,
+  onSelectClient,
+  initialInspect = null,
+  onOpenProxy,
+  onOpenHardware,
+}: TopologyV5Props) {
   const storeSlice = useTelemetrySlice(selectTopologySlice, shallowEqual);
   const snap = useMemo<NetworkSnapshot>(
     () => snapProp ?? { ...BASE_SNAP, ...storeSlice },
@@ -109,7 +123,7 @@ export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectCli
   }, [snap, selectedApId]);
 
   return (
-    <div className={`flex flex-col ${subTab === "flow" && !compact ? "min-h-0 flex-1 overflow-hidden" : ""}`}>
+    <div className={`flex flex-col ${(subTab === "flow" || subTab === "access") && !compact ? "min-h-0 flex-1 overflow-hidden" : ""}`}>
       {/* Mobile Mode & Grouping Strip */}
       <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2 md:hidden">
         <CapsuleSeg
@@ -117,6 +131,7 @@ export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectCli
           onChange={onSubTabChange}
           options={[
             { id: "flow", label: tr("拓扑图") },
+            { id: "access", label: tr("网络与远程") },
             { id: "floorplan", label: tr("户型图") },
           ]}
         />
@@ -132,7 +147,14 @@ export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectCli
         )}
       </div>
 
-      {subTab === "floorplan" ? (
+      {subTab === "access" ? (
+        <NetworkAccessTwinView
+          snap={snap}
+          initialInspect={initialInspect}
+          onOpenProxy={onOpenProxy}
+          onOpenHardware={onOpenHardware}
+        />
+      ) : subTab === "floorplan" ? (
         <div className="mx-auto w-full max-w-[1440px]">
           <HomeFloorplan snap={snap} onSelectClient={onSelectClient} />
         </div>

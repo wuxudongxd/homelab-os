@@ -11,7 +11,7 @@ import {
   IconTopology as Topology,
   IconWifi as Wifi,
 } from "../../components/v5/KubaiIcons";
-import type { ClientDevice, NetworkSnapshot } from "../../types/network";
+import type { ClientDevice, NetworkAccessInspectTarget, NetworkAccessPayload, NetworkSnapshot } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
 import { isDualNodeMode, isFnosMode, resolveCapabilities } from "../../engine/capabilities";
 import { dataVolumes } from "../../engine/liveAdapter";
@@ -31,6 +31,7 @@ import { MobileActiveClientsSection, type SignalDot } from "./OverviewClientsSec
 export interface OverviewMobileProps {
   snap: NetworkSnapshot;
   pings: PingProbeItem[] | null;
+  networkAccess?: NetworkAccessPayload | null;
   onlineCount: number;
   activeTiles: ClientDevice[];
   upPorts: number;
@@ -56,11 +57,54 @@ export interface OverviewMobileProps {
   onOpenDocker: () => void;
   onOpenDrive: () => void;
   onOpenEvents: () => void;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
+}
+
+function buildMobileAccessMeta(
+  networkAccess: NetworkAccessPayload | null | undefined,
+  snap: NetworkSnapshot,
+  fnosMode: boolean,
+) {
+  const totalRoutes = networkAccess?.caddy.totalRoutes ?? networkAccess?.caddy.routes.length ?? 0;
+  const minCertDays =
+    networkAccess && networkAccess.certs.length > 0
+      ? Math.min(...networkAccess.certs.map((c) => Math.floor(c.daysLeft)))
+      : undefined;
+  const hasHttpsGateway = Boolean(
+    networkAccess && (networkAccess.caddy.configured || totalRoutes > 0 || networkAccess.certs.length > 0),
+  );
+  const tsOnline = networkAccess ? networkAccess.tailscale.online : snap.tailscale.online;
+  const summary = hasHttpsGateway
+    ? totalRoutes > 0 && typeof minCertDays === "number"
+      ? minCertDays <= 0
+        ? tr("{0} 入口 / 已过期", totalRoutes)
+        : tr("{0} 入口 / 剩 {1} 天", totalRoutes, minCertDays)
+      : totalRoutes > 0
+        ? tr("{0} 入口", totalRoutes)
+        : typeof minCertDays === "number"
+          ? minCertDays <= 0
+            ? tr("已过期")
+            : tr("剩 {0} 天", minCertDays)
+          : tr("运行中")
+    : tsOnline
+      ? fnosMode
+        ? networkAccess?.tailscale.selfHostName || tr("仅网关接入")
+        : snap.tailscale.subnet || tr("在线")
+      : tr("离线");
+  const toneClass = hasHttpsGateway
+    ? typeof minCertDays === "number" && minCertDays <= 14
+      ? "text-[var(--u5-warn)]"
+      : "text-[var(--u5-ink-2)]"
+    : tsOnline
+      ? "text-[var(--u5-ok)]"
+      : "text-[var(--u5-ink-3)]";
+  return { hasHttpsGateway, summary, toneClass };
 }
 
 export function OverviewMobile({
   snap,
   pings,
+  networkAccess,
   onlineCount,
   activeTiles,
   upPorts,
@@ -86,6 +130,7 @@ export function OverviewMobile({
   onOpenDocker,
   onOpenDrive,
   onOpenEvents,
+  onOpenNetworkAccess,
 }: OverviewMobileProps) {
   const caps = resolveCapabilities(snap);
   const fnosMode = isFnosMode(caps);
@@ -96,6 +141,7 @@ export function OverviewMobile({
   const wifi24gCount = wifiOnline.length - wifi5gCount;
   const volumes = dataVolumes(snap.storage);
   const dualNvme = volumes.length >= 2 && volumes.every((d) => d.driveBus === "nvme" || d.interface.includes("NVMe"));
+  const accessMeta = buildMobileAccessMeta(networkAccess, snap, fnosMode);
   const shortcuts = [
     { id: "topo", label: tr("拓扑"), icon: Topology, onClick: onOpenTopology },
     { id: "docker", label: tr("容器"), icon: Container, onClick: onOpenDocker },
@@ -327,12 +373,28 @@ export function OverviewMobile({
             <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
           </span>
         </button>
-        <div className="flex min-h-[48px] items-center justify-between px-4 py-2.5">
-          <span className="text-[var(--u5-ink)]">Tailscale</span>
-          <span className={`u5-mono text-[length:var(--u5-fs-base)] ${snap.tailscale.online ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"}`}>
-            {snap.tailscale.online ? snap.tailscale.subnet || tr("在线") : tr("离线")}
-          </span>
-        </div>
+        {onOpenNetworkAccess ? (
+          <button
+            type="button"
+            onClick={() => onOpenNetworkAccess(accessMeta.hasHttpsGateway ? "gateway" : "tailscale")}
+            className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left active:bg-[var(--u5-hover)]"
+          >
+            <span className="text-[var(--u5-ink)]">
+              {accessMeta.hasHttpsGateway ? tr("HTTPS 网关") : tr("网络与远程")}
+            </span>
+            <span className={`u5-mono inline-flex items-center gap-1.5 text-[length:var(--u5-fs-base)] ${accessMeta.toneClass}`}>
+              <span>{accessMeta.summary}</span>
+              <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
+            </span>
+          </button>
+        ) : (
+          <div className="flex min-h-[48px] items-center justify-between px-4 py-2.5">
+            <span className="text-[var(--u5-ink)]">{accessMeta.hasHttpsGateway ? tr("HTTPS 网关") : "Tailscale"}</span>
+            <span className={`u5-mono text-[length:var(--u5-fs-base)] ${accessMeta.toneClass}`}>
+              {accessMeta.summary}
+            </span>
+          </div>
+        )}
         <button type="button" onClick={onOpenHardware} className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left active:bg-[var(--u5-hover)]">
           <span className="text-[var(--u5-ink)]">{fnosMode ? tr("主机负载与温控") : tr("网关负载与温控")}</span>
           <span className="u5-mono inline-flex items-center gap-1.5 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">

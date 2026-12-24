@@ -1,5 +1,6 @@
 import { tr } from "../../i18n/index.ts";
 import {
+  IconChevronRight as ChevronRight,
   IconCloud as Cloud,
   IconCode as Code2,
   IconGamepad as Gamepad2,
@@ -9,7 +10,12 @@ import {
   IconPlay as Play,
   IconServer as Server,
 } from "../../components/v5/KubaiIcons";
-import type { NetworkSnapshot, SnapshotFreshness } from "../../types/network";
+import type {
+  NetworkAccessInspectTarget,
+  NetworkAccessPayload,
+  NetworkSnapshot,
+  SnapshotFreshness,
+} from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
 import { isDualNodeMode, isFnosMode, resolveCapabilities } from "../../engine/capabilities";
 import { dataVolumes } from "../../engine/liveAdapter";
@@ -199,6 +205,7 @@ export interface OverviewWanSidebarProps {
   sidebarTab: "wan1" | "tailscale";
   onSidebarTabChange: (tab: "wan1" | "tailscale") => void;
   pings: PingProbeItem[] | null;
+  networkAccess?: NetworkAccessPayload | null;
   upPorts: number;
   onlineCount: number;
   runningDocker: number;
@@ -216,6 +223,260 @@ export interface OverviewWanSidebarProps {
   onOpenSpeed: () => void;
   onOpenDrive: () => void;
   onOpenEvents: () => void;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
+}
+
+function OverviewTailscaleTab({
+  snap,
+  networkAccess,
+  fnosMode,
+  onOpenNetworkAccess,
+}: {
+  snap: NetworkSnapshot;
+  networkAccess?: NetworkAccessPayload | null;
+  fnosMode: boolean;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
+}) {
+  const gatewayOnly = fnosMode || Boolean(networkAccess && !networkAccess.architecture.subnetRouting);
+  const tsOnline = networkAccess ? networkAccess.tailscale.online : snap.tailscale.online;
+  const directPeers = networkAccess ? networkAccess.tailscale.directPeers : snap.tailscale.directPeers;
+  const relayPeers = networkAccess ? networkAccess.tailscale.relayPeers : snap.tailscale.relayPeers;
+
+  if (!gatewayOnly) {
+    return (
+      <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
+        <div className="flex items-center justify-between gap-3 py-[3px]">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("运行状态")}</span>
+          <span className={`whitespace-nowrap font-medium ${tsOnline ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"}`}>
+            {tsOnline ? tr("子网网关在线") : tr("未启动")}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-3 py-[3px]">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("宣告子网")}</span>
+          <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+            {snap.tailscale.subnet || "—"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-3 py-[3px]">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("节点版本")}</span>
+          <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+            {networkAccess?.tailscale.version || snap.tailscale.version || "—"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-3 py-[3px]">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("直连 / 中继")}</span>
+          <span className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)]">
+            {tr("{0} 直连 / {1} 中继", directPeers, relayPeers)}
+          </span>
+        </div>
+        {onOpenNetworkAccess && (
+          <div className="flex items-center justify-between gap-3 py-[3px]">
+            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("网络与远程")}</span>
+            <button
+              type="button"
+              onClick={() => onOpenNetworkAccess("tailscale")}
+              className="inline-flex items-center gap-0.5 whitespace-nowrap font-medium text-[var(--u5-blue)] hover:underline"
+            >
+              <span>{tr("网络与远程")}</span>
+              <ChevronRight size={13} />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const nc = networkAccess?.netcheck;
+  const derpName = nc?.preferredDerpName || (networkAccess?.tailscale.selfRelay ? networkAccess.tailscale.selfRelay.toUpperCase() : "");
+  const derpLatency = typeof nc?.preferredLatencyMs === "number" && nc.preferredLatencyMs > 0 ? Math.round(nc.preferredLatencyMs) : undefined;
+  const derpText = derpName
+    ? derpLatency !== undefined
+      ? `${derpName} ${derpLatency} ms`
+      : derpName
+    : "—";
+  const natText =
+    nc?.natType === "cone"
+      ? tr("锥型 NAT")
+      : nc?.natType === "symmetric"
+        ? tr("对称 NAT")
+        : "—";
+
+  return (
+    <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
+      <div className="flex items-center justify-between gap-3 py-[3px]">
+        <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("网关节点")}</span>
+        <span className={`inline-flex min-w-0 items-center gap-1.5 font-medium ${tsOnline ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"}`}>
+          <span className="u5-mono truncate">
+            {tsOnline ? networkAccess?.tailscale.selfHostName || tr("仅网关接入") : tr("未启动")}
+          </span>
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tsOnline ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-border-strong)]"}`} />
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-3 py-[3px]">
+        <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">Tailnet IP</span>
+        <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+          {networkAccess?.tailscale.ip || "—"}
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-3 py-[3px]">
+        <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("首选 DERP")}</span>
+        <span className={`u5-mono truncate text-right font-medium ${derpLatency !== undefined && derpLatency < 80 ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink)]"}`}>
+          {derpText}
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-3 py-[3px]">
+        <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("NAT 穿透")}</span>
+        <span className="truncate text-right font-medium text-[var(--u5-ink)]">{natText}</span>
+      </div>
+      <div className="flex items-center justify-between gap-3 py-[3px]">
+        <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("在线对端")}</span>
+        <span className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)]">
+          {tr("{0} 直连 / {1} 中继", directPeers, relayPeers)}
+        </span>
+      </div>
+      {onOpenNetworkAccess && (
+        <div className="flex items-center justify-between gap-3 py-[3px]">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("网络与远程")}</span>
+          <button
+            type="button"
+            onClick={() => onOpenNetworkAccess("tailscale")}
+            className="inline-flex items-center gap-0.5 whitespace-nowrap font-medium text-[var(--u5-blue)] hover:underline"
+          >
+            <span>{tr("查看全网拓扑")}</span>
+            <ChevronRight size={13} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OverviewServicesSection({
+  snap,
+  networkAccess,
+  fnosMode,
+  runningDocker,
+  dualNvme,
+  volumes,
+  nvmeDrive,
+  sataDrive,
+  onOpenDocker,
+  onOpenDrive,
+  onOpenNetworkAccess,
+}: {
+  snap: NetworkSnapshot;
+  networkAccess?: NetworkAccessPayload | null;
+  fnosMode: boolean;
+  runningDocker: number;
+  dualNvme: boolean;
+  volumes: NetworkSnapshot["storage"];
+  nvmeDrive: NetworkSnapshot["storage"][number] | undefined;
+  sataDrive: NetworkSnapshot["storage"][number] | undefined;
+  onOpenDocker: () => void;
+  onOpenDrive: () => void;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
+}) {
+  const totalRoutes = networkAccess?.caddy.totalRoutes ?? networkAccess?.caddy.routes.length ?? 0;
+  const minCertDays =
+    networkAccess && networkAccess.certs.length > 0
+      ? Math.min(...networkAccess.certs.map((c) => Math.floor(c.daysLeft)))
+      : undefined;
+  const hasHttpsGateway = Boolean(
+    networkAccess && (networkAccess.caddy.configured || totalRoutes > 0 || networkAccess.certs.length > 0),
+  );
+
+  const httpsSummary = (() => {
+    if (totalRoutes > 0 && typeof minCertDays === "number") {
+      return minCertDays <= 0
+        ? tr("{0} 入口 / 已过期", totalRoutes)
+        : tr("{0} 入口 / 剩 {1} 天", totalRoutes, minCertDays);
+    }
+    if (totalRoutes > 0) return tr("{0} 入口", totalRoutes);
+    if (typeof minCertDays === "number") {
+      return minCertDays <= 0 ? tr("已过期") : tr("剩 {0} 天", minCertDays);
+    }
+    return networkAccess?.caddy.running ? tr("运行中") : tr("已停止");
+  })();
+
+  const certAlert = typeof minCertDays === "number" && minCertDays <= 14;
+
+  return (
+    <section className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-3.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("服务与存储")}</span>
+        <span className="text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ok)]">
+          {hasHttpsGateway || fnosMode
+            ? runningDocker > 0 || networkAccess?.caddy.running
+              ? tr("运行正常")
+              : tr("待机")
+            : snap.tailscale.online
+              ? tr("已接管")
+              : tr("待机")}
+        </span>
+      </div>
+      <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
+        {hasHttpsGateway ? (
+          <div className="flex items-center justify-between gap-3 py-[2px]">
+            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("HTTPS 网关")}</span>
+            {onOpenNetworkAccess ? (
+              <button
+                type="button"
+                onClick={() => onOpenNetworkAccess("gateway")}
+                className={`u5-mono truncate text-right font-medium hover:underline ${
+                  certAlert ? "text-[var(--u5-warn)]" : "text-[var(--u5-blue)]"
+                }`}
+              >
+                {httpsSummary}
+              </button>
+            ) : (
+              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+                {httpsSummary}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-3 py-[2px]">
+            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">Tailscale</span>
+            {onOpenNetworkAccess ? (
+              <button
+                type="button"
+                onClick={() => onOpenNetworkAccess("tailscale")}
+                className="u5-mono truncate text-right font-medium text-[var(--u5-blue)] hover:underline"
+              >
+                {snap.tailscale.online ? snap.tailscale.subnet || tr("在线") : tr("未连接")}
+              </button>
+            ) : (
+              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+                {snap.tailscale.online ? snap.tailscale.subnet || tr("在线") : tr("未连接")}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-3 py-[2px]">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("容器服务")}</span>
+          <button type="button" onClick={onOpenDocker} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ok)] hover:underline">
+            {tr("{0} / {1} 运行中", runningDocker, snap.docker.length)}
+          </button>
+        </div>
+        <div className="flex items-center justify-between gap-3 py-[2px]">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("本地存储")}</span>
+          <button type="button" onClick={onOpenDrive} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)] hover:text-[var(--u5-blue)]">
+            {dualNvme
+              ? volumes
+                  .slice(0, 2)
+                  .map((d) => `${d.mountPoint || d.name} ${typeof d.tempC === "number" && d.tempC > 0 ? `${Math.round(d.tempC)}°C` : "—"}`)
+                  .join("  ")
+              : (
+                <>
+                  {nvmeDrive ? `NVMe ${typeof nvmeDrive.tempC === "number" && nvmeDrive.tempC > 0 ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}` : "-"}
+                  {sataDrive ? `  ${sataDrive.driveBus === "nvme" || sataDrive.interface.includes("NVMe") ? "NVMe" : "SATA"} ${sataDrive.state === "standby" ? tr("休眠") : typeof sataDrive.tempC === "number" && sataDrive.tempC > 0 ? `${Math.round(sataDrive.tempC)}°C` : "—"}` : ""}
+                </>
+              )}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
 }
 
 export function OverviewWanSection({
@@ -223,6 +484,7 @@ export function OverviewWanSection({
   sidebarTab,
   onSidebarTabChange,
   pings,
+  networkAccess,
   upPorts,
   onlineCount,
   runningDocker,
@@ -240,6 +502,7 @@ export function OverviewWanSection({
   onOpenSpeed,
   onOpenDrive,
   onOpenEvents,
+  onOpenNetworkAccess,
 }: OverviewWanSidebarProps) {
   const caps = resolveCapabilities(snap);
   const dualNode = isDualNodeMode(caps) && Boolean(snap.gatewayRouter);
@@ -362,32 +625,12 @@ export function OverviewWanSection({
             </div>
           </div>
         ) : (
-          <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
-            <div className="flex items-center justify-between gap-3 py-[3px]">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("运行状态")}</span>
-              <span className="whitespace-nowrap font-medium text-[var(--u5-ok)]">
-                {snap.tailscale.online ? tr("子网网关在线") : tr("未启动")}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-3 py-[3px]">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("宣告子网")}</span>
-              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
-                {snap.tailscale.subnet || "—"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-3 py-[3px]">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("节点版本")}</span>
-              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
-                {snap.tailscale.version || "-"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-3 py-[3px]">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("直连 / 中继")}</span>
-              <span className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)]">
-                {tr("{0} 直连 / {1} 中继", snap.tailscale.directPeers, snap.tailscale.relayPeers)}
-              </span>
-            </div>
-          </div>
+          <OverviewTailscaleTab
+            snap={snap}
+            networkAccess={networkAccess}
+            fnosMode={fnosMode}
+            onOpenNetworkAccess={onOpenNetworkAccess}
+          />
         )}
       </section>
 
@@ -486,44 +729,19 @@ export function OverviewWanSection({
         </div>
       </section>
 
-      <section className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-3.5">
-        <div className="flex items-center justify-between">
-          <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("服务与存储")}</span>
-          <span className="text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ok)]">
-            {snap.tailscale.online ? tr("已接管") : tr("待机")}
-          </span>
-        </div>
-        <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
-          <div className="flex items-center justify-between gap-3 py-[2px]">
-            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">Tailscale</span>
-            <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
-              {snap.tailscale.online ? snap.tailscale.subnet || tr("在线") : tr("未连接")}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-3 py-[2px]">
-            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("容器服务")}</span>
-            <button type="button" onClick={onOpenDocker} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ok)] hover:underline">
-              {tr("{0} / {1} 运行中", runningDocker, snap.docker.length)}
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-3 py-[2px]">
-            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("本地存储")}</span>
-            <button type="button" onClick={onOpenDrive} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)] hover:text-[var(--u5-blue)]">
-              {dualNvme
-                ? volumes
-                    .slice(0, 2)
-                    .map((d) => `${d.mountPoint || d.name} ${typeof d.tempC === "number" && d.tempC > 0 ? `${Math.round(d.tempC)}°C` : "—"}`)
-                    .join("  ")
-                : (
-                  <>
-                    {nvmeDrive ? `NVMe ${typeof nvmeDrive.tempC === "number" && nvmeDrive.tempC > 0 ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}` : "-"}
-                    {sataDrive ? `  ${sataDrive.driveBus === "nvme" || sataDrive.interface.includes("NVMe") ? "NVMe" : "SATA"} ${sataDrive.state === "standby" ? tr("休眠") : typeof sataDrive.tempC === "number" && sataDrive.tempC > 0 ? `${Math.round(sataDrive.tempC)}°C` : "—"}` : ""}
-                  </>
-                )}
-            </button>
-          </div>
-        </div>
-      </section>
+      <OverviewServicesSection
+        snap={snap}
+        networkAccess={networkAccess}
+        fnosMode={fnosMode}
+        runningDocker={runningDocker}
+        dualNvme={dualNvme}
+        volumes={volumes}
+        nvmeDrive={nvmeDrive}
+        sataDrive={sataDrive}
+        onOpenDocker={onOpenDocker}
+        onOpenDrive={onOpenDrive}
+        onOpenNetworkAccess={onOpenNetworkAccess}
+      />
 
       <section className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-3.5">
         <div className="flex items-center justify-between">

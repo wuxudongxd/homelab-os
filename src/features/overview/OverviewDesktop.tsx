@@ -1,4 +1,4 @@
-import type { ClientDevice, NetworkSnapshot } from "../../types/network";
+import type { ClientDevice, NetworkAccessInspectTarget, NetworkAccessPayload, NetworkSnapshot } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
 import {
   OverviewThroughputPanel,
@@ -15,6 +15,7 @@ export interface OverviewDesktopProps {
   wifiBand: "2.4G" | "5G";
   onWifiBandChange: (band: "2.4G" | "5G") => void;
   pings: PingProbeItem[] | null;
+  networkAccess?: NetworkAccessPayload | null;
   onlineClients: ClientDevice[];
   wifiClients: ClientDevice[];
   activeTiles: ClientDevice[];
@@ -49,6 +50,7 @@ export interface OverviewDesktopProps {
   onOpenDocker: () => void;
   onOpenDrive: () => void;
   onOpenEvents: () => void;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
 }
 
 export function OverviewDesktop({
@@ -58,6 +60,7 @@ export function OverviewDesktop({
   wifiBand,
   onWifiBandChange,
   pings,
+  networkAccess,
   onlineClients,
   wifiClients,
   activeTiles,
@@ -92,6 +95,7 @@ export function OverviewDesktop({
   onOpenDocker,
   onOpenDrive,
   onOpenEvents,
+  onOpenNetworkAccess,
 }: OverviewDesktopProps) {
   return (
     <div className="grid min-h-0 flex-1 overflow-hidden grid-cols-[308px_minmax(0,1fr)] xl:grid-cols-[328px_minmax(0,1fr)] bg-[var(--u5-canvas)]">
@@ -100,6 +104,7 @@ export function OverviewDesktop({
         sidebarTab={sidebarTab}
         onSidebarTabChange={onSidebarTabChange}
         pings={pings}
+        networkAccess={networkAccess}
         upPorts={upPorts}
         onlineCount={onlineClients.length}
         runningDocker={runningDocker}
@@ -117,6 +122,7 @@ export function OverviewDesktop({
         onOpenSpeed={onOpenSpeed}
         onOpenDrive={onOpenDrive}
         onOpenEvents={onOpenEvents}
+        onOpenNetworkAccess={onOpenNetworkAccess}
       />
 
       <div className="u5-pane-scroll flex min-h-0 min-w-0 flex-col justify-start gap-7 bg-[var(--u5-canvas)] px-7 py-5">

@@ -378,25 +378,91 @@ type MihomoTelemetry struct {
 }
 
 type TailscalePeerInfo struct {
-	HostName string `json:"hostName"`
-	OS       string `json:"os,omitempty"`
-	IP       string `json:"ip,omitempty"`
-	Online   bool   `json:"online"`
-	Active   bool   `json:"active,omitempty"`
-	Direct   bool   `json:"direct"`
-	Relay    string `json:"relay,omitempty"`
-	LastSeen string `json:"lastSeen,omitempty"`
+	HostName   string `json:"hostName"`
+	OS         string `json:"os,omitempty"`
+	IP         string `json:"ip,omitempty"`
+	Online     bool   `json:"online"`
+	Active     bool   `json:"active,omitempty"`
+	Direct     bool   `json:"direct"`
+	Relay      string `json:"relay,omitempty"`
+	CurAddr    string `json:"curAddr,omitempty"`
+	LinkType   string `json:"linkType,omitempty"` // "lan-direct" | "wan-direct" | "derp" | "offline"
+	IsDerpNode bool   `json:"isDerpNode,omitempty"`
+	RxBytes    int64  `json:"rxBytes,omitempty"`
+	TxBytes    int64  `json:"txBytes,omitempty"`
+	LastSeen   string `json:"lastSeen,omitempty"`
 }
 
 type TailscaleTelemetry struct {
-	Online       bool                `json:"online"`
-	IP           string              `json:"ip"`
-	Version      string              `json:"version"`
-	SelfHostName string              `json:"selfHostName,omitempty"`
-	SelfRelay    string              `json:"selfRelay,omitempty"`
-	DirectPeers  int                 `json:"directPeers"`
-	RelayPeers   int                 `json:"relayPeers"`
-	Peers        []TailscalePeerInfo `json:"peers,omitempty"`
+	Online         bool                `json:"online"`
+	IP             string              `json:"ip"`
+	IPv6           string              `json:"ipv6,omitempty"`
+	Version        string              `json:"version"`
+	SelfHostName   string              `json:"selfHostName,omitempty"`
+	SelfRelay      string              `json:"selfRelay,omitempty"`
+	MagicDNSSuffix string              `json:"magicDnsSuffix,omitempty"`
+	DirectPeers    int                 `json:"directPeers"`
+	RelayPeers     int                 `json:"relayPeers"`
+	Peers          []TailscalePeerInfo `json:"peers,omitempty"`
+}
+
+type TailscaleServeEntry struct {
+	Proto       string `json:"proto"` // "tcp" | "https" | "http"
+	ListenPort  int    `json:"listenPort"`
+	Target      string `json:"target"`
+	TailnetOnly bool   `json:"tailnetOnly"`
+	Label       string `json:"label,omitempty"`
+}
+
+type DerpRegionLatency struct {
+	ID        int     `json:"id"`
+	Name      string  `json:"name"`
+	LatencyMs float64 `json:"latencyMs"`
+	Preferred bool    `json:"preferred,omitempty"`
+	Custom    bool    `json:"custom,omitempty"`
+}
+
+type TailscaleNetcheck struct {
+	Available             bool                `json:"available"`
+	UDP                   bool                `json:"udp"`
+	IPv4                  bool                `json:"ipv4"`
+	IPv6                  bool                `json:"ipv6"`
+	MappingVariesByDestIP *bool               `json:"mappingVariesByDestIp,omitempty"`
+	NATType               string              `json:"natType"` // "cone" | "symmetric" | "unknown"
+	PreferredDERP         int                 `json:"preferredDerp,omitempty"`
+	PreferredDERPName     string              `json:"preferredDerpName,omitempty"`
+	PreferredLatencyMs    *float64            `json:"preferredLatencyMs,omitempty"`
+	PublicEndpointMasked  string              `json:"publicEndpointMasked,omitempty"`
+	PublicEndpoint        string              `json:"publicEndpoint,omitempty"`
+	Regions               []DerpRegionLatency `json:"regions"`
+	UpdatedAt             int64               `json:"updatedAt,omitempty"`
+}
+
+type CaddyAccessRoute struct {
+	Host     string `json:"host"`
+	Label    string `json:"label,omitempty"`
+	Upstream string `json:"upstream"`
+	Auth     string `json:"auth"` // "sso" | "mixed" | "public" | "tailnet"
+	Scope    string `json:"scope,omitempty"`
+}
+
+type NetworkAccessVisitor struct {
+	Via        string `json:"via"` // "lan" | "tailscale" | "local" | "unknown"
+	ClientIP   string `json:"clientIp,omitempty"`
+	TargetHost string `json:"targetHost,omitempty"`
+	User       string `json:"user,omitempty"`
+}
+
+type NetworkAccessArchitecture struct {
+	SubnetRouting      bool   `json:"subnetRouting"`
+	PublicExposedPorts int    `json:"publicExposedPorts"`
+	TailnetLock        bool   `json:"tailnetLock"`
+	GatewayModeLabel   string `json:"gatewayModeLabel,omitempty"`
+	PublicDNSProvider  string `json:"publicDnsProvider,omitempty"`
+	PublicDNSDomain    string `json:"publicDnsDomain,omitempty"`
+	PublicDNSTarget    string `json:"publicDnsTarget,omitempty"`
+	RelayContainer     string `json:"relayContainer,omitempty"`
+	RelayRunning       *bool  `json:"relayRunning,omitempty"`
 }
 
 type SpecialNodeTelemetry struct {

@@ -4,6 +4,7 @@ import type {
   FloorplanSpatialPayload,
   GatewaySecurityPayload,
   HardwareHistoryPayload,
+  NetworkAccessPayload,
 } from "../../types/network.ts";
 
 function warnNonAbort(scope: string, err: unknown): void {
@@ -81,5 +82,67 @@ export async function fetchHardwareHistory(signal?: AbortSignal): Promise<Hardwa
     ok: Boolean(raw.ok),
     stepSec: typeof raw.stepSec === "number" && raw.stepSec > 0 ? raw.stepSec : 120,
     points: raw.points,
+  };
+}
+
+export async function fetchNetworkAccess(signal?: AbortSignal): Promise<NetworkAccessPayload | null> {
+  const raw = await fetchJson<NetworkAccessPayload>("/api/v1/network/access", "fetchNetworkAccess", signal);
+  if (!raw || !raw.ok) return null;
+  const ts = raw.tailscale;
+  const nc = raw.netcheck;
+  const caddy = raw.caddy;
+  return {
+    ok: true,
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : Math.floor(Date.now() / 1000),
+    visitor: raw.visitor ?? { via: "unknown" },
+    architecture: raw.architecture ?? {
+      subnetRouting: false,
+      publicExposedPorts: 0,
+      tailnetLock: false,
+    },
+    tailscale: {
+      online: Boolean(ts?.online),
+      ip: ts?.ip,
+      ipv6: ts?.ipv6,
+      version: ts?.version,
+      selfHostName: ts?.selfHostName,
+      selfRelay: ts?.selfRelay,
+      magicDnsSuffix: ts?.magicDnsSuffix,
+      directPeers: typeof ts?.directPeers === "number" ? ts.directPeers : 0,
+      relayPeers: typeof ts?.relayPeers === "number" ? ts.relayPeers : 0,
+      peers: Array.isArray(ts?.peers) ? ts.peers : [],
+      serves: Array.isArray(ts?.serves) ? ts.serves : [],
+    },
+    netcheck: {
+      available: Boolean(nc?.available),
+      udp: Boolean(nc?.udp),
+      ipv4: Boolean(nc?.ipv4),
+      ipv6: Boolean(nc?.ipv6),
+      mappingVariesByDestIp: nc?.mappingVariesByDestIp,
+      natType: nc?.natType === "cone" || nc?.natType === "symmetric" ? nc.natType : "unknown",
+      preferredDerp: nc?.preferredDerp,
+      preferredDerpName: nc?.preferredDerpName,
+      preferredLatencyMs: nc?.preferredLatencyMs,
+      publicEndpointMasked: nc?.publicEndpointMasked,
+      publicEndpoint: nc?.publicEndpoint,
+      regions: Array.isArray(nc?.regions) ? nc.regions : [],
+      updatedAt: nc?.updatedAt,
+    },
+    caddy: {
+      configured: Boolean(caddy?.configured),
+      running: Boolean(caddy?.running),
+      totalRoutes: typeof caddy?.totalRoutes === "number" ? caddy.totalRoutes : Array.isArray(caddy?.routes) ? caddy.routes.length : 0,
+      routes: Array.isArray(caddy?.routes) ? caddy.routes : [],
+    },
+    certs: Array.isArray(raw.certs) ? raw.certs : [],
+    authelia: raw.authelia ?? {
+      configured: false,
+      running: false,
+      loginSuccess24h: 0,
+      loginFailed24h: 0,
+      blocked24h: 0,
+      updatedAt: 0,
+    },
+    dns: raw.dns ?? { configured: false, running: false },
   };
 }

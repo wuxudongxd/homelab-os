@@ -375,6 +375,7 @@ export function getVisibleModuleTabs(
     case "topology":
       return [
         { id: "flow", label: tr("拓扑图") },
+        { id: "access", label: tr("网络与远程") },
         { id: "floorplan", label: tr("户型图") },
       ];
     case "clients":

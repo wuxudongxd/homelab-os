@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"homelab-agent/internal/httpx"
+	"homelab-agent/internal/model"
 )
 
 // CaddyRoute describes one site block parsed from a read-only Caddyfile.
@@ -289,4 +290,250 @@ func HandleCaddyRoutes(w http.ResponseWriter, r *http.Request, caddyPath string)
 		hasTLS = hasTLS || s == "cf_tls"
 	}
 	httpx.WriteJSON(w, map[string]any{"snippet": CaddySnippet(host, upstream, q.Get("streaming") == "1", hasTLS), "file": "deploy/Caddyfile"})
+}
+
+type caddyAccessAcc struct {
+	hosts               []string
+	mainUpstream        string
+	fallbackUpstream    string
+	hasAuth             bool
+	hasBypassBeforeAuth bool
+	hasTailnetOnly      bool
+	pathMatchers        map[string][]string
+	bypassScopes        []string
+	handlePathDepth     int
+}
+
+func (a *caddyAccessAcc) applyFields(f []string, depth int, opens bool) {
+	if len(f) == 0 {
+		return
+	}
+	switch f[0] {
+	case "import":
+		if len(f) > 1 && strings.Contains(strings.ToLower(f[1]), "auth") {
+			a.hasAuth = true
+		}
+	case "forward_auth":
+		a.hasAuth = true
+	case "remote_ip":
+		for _, tok := range f[1:] {
+			if strings.Contains(tok, "100.64.0.0/10") || strings.HasPrefix(tok, "100.64.") {
+				a.hasTailnetOnly = true
+			}
+		}
+	case "handle_path":
+		if opens && a.handlePathDepth == 0 {
+			a.handlePathDepth = depth
+		}
+	case "reverse_proxy":
+		var matcherRef string
+		var upstream string
+		for _, tok := range f[1:] {
+			if strings.HasPrefix(tok, "@") && matcherRef == "" {
+				matcherRef = tok
+				continue
+			}
+			if strings.HasPrefix(tok, "/") || strings.HasPrefix(tok, "-") || strings.Contains(tok, "{") || tok == "*" {
+				continue
+			}
+			if upstream == "" {
+				upstream = tok
+			}
+		}
+		if upstream != "" {
+			if a.fallbackUpstream == "" {
+				a.fallbackUpstream = upstream
+			}
+			if matcherRef == "" && a.handlePathDepth == 0 {
+				a.mainUpstream = upstream
+			}
+		}
+		if !a.hasAuth && (matcherRef != "" || a.handlePathDepth > 0) {
+			a.hasBypassBeforeAuth = true
+			if paths := a.pathMatchers[matcherRef]; len(paths) > 0 {
+				for _, p := range paths {
+					a.bypassScopes = appendUniqueStr(a.bypassScopes, p)
+				}
+			}
+		}
+	default:
+		// Capture safe path or tailnet remote_ip matcher tokens only (never headers, cookies, or secrets).
+		if len(f) >= 3 && strings.HasPrefix(f[0], "@") && f[1] == "remote_ip" {
+			for _, tok := range f[2:] {
+				if strings.Contains(tok, "100.64.0.0/10") || strings.HasPrefix(tok, "100.64.") {
+					a.hasTailnetOnly = true
+				}
+			}
+		} else if len(f) >= 3 && strings.HasPrefix(f[0], "@") && f[1] == "path" {
+			if a.pathMatchers == nil {
+				a.pathMatchers = make(map[string][]string)
+			}
+			for _, p := range f[2:] {
+				if strings.HasPrefix(p, "/") {
+					a.pathMatchers[f[0]] = appendUniqueStr(a.pathMatchers[f[0]], p)
+				}
+			}
+		}
+	}
+}
+
+func (a *caddyAccessAcc) build() []model.CaddyAccessRoute {
+	upstream := a.mainUpstream
+	if upstream == "" {
+		upstream = a.fallbackUpstream
+	}
+	if upstream == "" || len(a.hosts) == 0 {
+		return nil
+	}
+	auth := "public"
+	switch {
+	case a.hasAuth && a.hasBypassBeforeAuth:
+		auth = "mixed"
+	case a.hasAuth:
+		auth = "sso"
+	case a.hasTailnetOnly:
+		auth = "tailnet"
+	}
+	scope := ""
+	if auth == "mixed" && len(a.bypassScopes) > 0 {
+		scope = strings.Join(a.bypassScopes, " ")
+		if len(scope) > 64 {
+			scope = scope[:61] + "..."
+		}
+	}
+	out := make([]model.CaddyAccessRoute, 0, len(a.hosts))
+	for _, rawHost := range a.hosts {
+		host := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(rawHost), "https://"), "http://")
+		if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
+			continue
+		}
+		out = append(out, model.CaddyAccessRoute{
+			Host:     host,
+			Upstream: upstream,
+			Auth:     auth,
+			Scope:    scope,
+		})
+	}
+	return out
+}
+
+// ParseCaddyfileAccessRoutes extracts secret-free HTTPS route and auth-policy metadata from a Caddyfile.
+// Classifies each route as "sso", "mixed" (pre-auth bypass + SSO), "tailnet", or "public".
+func ParseCaddyfileAccessRoutes(raw string) []model.CaddyAccessRoute {
+	out := make([]model.CaddyAccessRoute, 0)
+	depth := 0
+	inWildcard := false
+	wildcardHasChildren := false
+	matchers := map[string][]string{}
+	pendingMatcher := ""
+	pendingMatcherDepth := 0
+	var top *caddyAccessAcc
+	var child *caddyAccessAcc
+	childDepth := 0
+
+	appendAcc := func(acc *caddyAccessAcc) {
+		if acc == nil || len(out) >= 200 {
+			return
+		}
+		for _, r := range acc.build() {
+			if len(out) < 200 {
+				out = append(out, r)
+			}
+		}
+	}
+
+	for _, lineRaw := range strings.Split(raw, "\n") {
+		line := strings.TrimSpace(lineRaw)
+		if i := strings.Index(line, "#"); i == 0 || i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
+			line = strings.TrimSpace(line[:i])
+		}
+		if line == "" {
+			continue
+		}
+		if !strings.HasSuffix(line, "{") && strings.Contains(line, "{") && strings.HasSuffix(line, "}") {
+			openIdx := strings.IndexByte(line, '{')
+			head := strings.TrimSpace(line[:openIdx])
+			inner := strings.TrimSpace(strings.TrimSuffix(line[openIdx+1:], "}"))
+			if inWildcard && depth == 1 && child == nil {
+				hf := strings.Fields(head)
+				if len(hf) >= 2 && hf[0] == "handle" && strings.HasPrefix(hf[1], "@") {
+					if hosts := matchers[hf[1]]; len(hosts) > 0 {
+						acc := &caddyAccessAcc{hosts: append([]string(nil), hosts...)}
+						acc.applyFields(strings.Fields(inner), depth+1, false)
+						appendAcc(acc)
+						wildcardHasChildren = true
+					}
+				}
+			} else if child != nil {
+				child.applyFields(strings.Fields(inner), depth, false)
+			} else if top != nil && !inWildcard {
+				top.applyFields(strings.Fields(inner), depth, false)
+			}
+			continue
+		}
+
+		opens := strings.HasSuffix(line, "{")
+		head := strings.TrimSpace(strings.TrimSuffix(line, "{"))
+		if depth == 0 && opens {
+			if head != "" && !(strings.HasPrefix(head, "(") && strings.HasSuffix(head, ")")) {
+				hosts := strings.FieldsFunc(head, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+				top = &caddyAccessAcc{hosts: hosts}
+				inWildcard = isWildcardHosts(hosts)
+				wildcardHasChildren = false
+				matchers = map[string][]string{}
+			}
+		} else if top != nil && depth >= 1 {
+			f := strings.Fields(head)
+			switch {
+			case pendingMatcher != "" && depth > pendingMatcherDepth:
+				if len(f) >= 2 && f[0] == "host" {
+					matchers[pendingMatcher] = append(matchers[pendingMatcher], f[1:]...)
+				}
+			case inWildcard && depth == 1 && child == nil:
+				if len(f) >= 3 && strings.HasPrefix(f[0], "@") && f[1] == "host" {
+					matchers[f[0]] = append([]string(nil), f[2:]...)
+				} else if opens && len(f) == 1 && strings.HasPrefix(f[0], "@") {
+					pendingMatcher = f[0]
+					pendingMatcherDepth = depth
+				} else if opens && len(f) >= 2 && f[0] == "handle" && strings.HasPrefix(f[1], "@") {
+					if hosts := matchers[f[1]]; len(hosts) > 0 {
+						child = &caddyAccessAcc{hosts: append([]string(nil), hosts...)}
+						childDepth = depth
+					}
+				}
+			case child != nil && depth > childDepth:
+				child.applyFields(f, depth, opens)
+			case !inWildcard:
+				top.applyFields(f, depth, opens)
+			}
+		}
+
+		if opens {
+			depth++
+		}
+		if line == "}" && depth > 0 {
+			depth--
+			if pendingMatcher != "" && depth == pendingMatcherDepth {
+				pendingMatcher = ""
+			}
+			if child != nil && child.handlePathDepth > 0 && depth <= child.handlePathDepth {
+				child.handlePathDepth = 0
+			}
+			if child != nil && depth == childDepth {
+				appendAcc(child)
+				child = nil
+				wildcardHasChildren = true
+			}
+			if depth == 0 && top != nil {
+				if !inWildcard || !wildcardHasChildren {
+					appendAcc(top)
+				}
+				top = nil
+				inWildcard = false
+				wildcardHasChildren = false
+				matchers = nil
+			}
+		}
+	}
+	return out
 }

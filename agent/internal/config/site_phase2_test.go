@@ -71,8 +71,24 @@ func TestPhase2SiteConfigDefaultsAndValidation(t *testing.T) {
 	}
 
 	site.GatewaySecurity.HAWebURL = "https://ha.example.com"
+	site.GatewaySecurity.CaddyfilePath = "/srv/gateway/Caddyfile"
+	site.GatewaySecurity.DerpRegionNames = map[string]string{" 901 ": " Custom Region "}
+	site.GatewaySecurity.DerpPeerNames = []string{" relay-box ", "RELAY-BOX", ""}
+	site.GatewaySecurity.PublicExposedPorts = -3
 	site.Normalize()
 	if site.GatewaySecurity.HAWebURL != "https://ha.example.com" {
 		t.Fatalf("valid HTTPS HAWebURL rejected: %q", site.GatewaySecurity.HAWebURL)
+	}
+	if site.EffectiveCaddyfilePath() != "/srv/gateway/Caddyfile" {
+		t.Fatalf("EffectiveCaddyfilePath = %q", site.EffectiveCaddyfilePath())
+	}
+	if site.GatewaySecurity.PublicExposedPorts != 0 {
+		t.Fatalf("negative PublicExposedPorts must clamp to 0, got %d", site.GatewaySecurity.PublicExposedPorts)
+	}
+	if site.GatewaySecurity.DerpRegionNames["901"] != "Custom Region" {
+		t.Fatalf("unexpected DerpRegionNames: %+v", site.GatewaySecurity.DerpRegionNames)
+	}
+	if !site.IsDerpPeerName("relay-box") || !site.IsDerpPeerName("RELAY-BOX") || site.IsDerpPeerName("other") {
+		t.Fatalf("unexpected IsDerpPeerName results: %+v", site.GatewaySecurity.DerpPeerNames)
 	}
 }

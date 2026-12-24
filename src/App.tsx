@@ -2,7 +2,7 @@ import { tr } from "./i18n/index.ts";
 import { Suspense, lazy, memo, useCallback, useEffect, useState, type ReactNode } from "react";
 import { keepPageFor } from "./engine/pageUpdate.ts";
 import { LiveRefresh } from "./engine/visiblePolling";
-import type { MihomoMode } from "./types/network";
+import type { MihomoMode, NetworkAccessInspectTarget } from "./types/network";
 import {
   closeLiveMihomoConnection,
   sendLiveClientAlias,
@@ -92,6 +92,7 @@ interface ActiveModuleViewProps {
   route: AppRoute;
   liveActive: boolean;
   flowInitialQuery: string;
+  networkAccessInspect: NetworkAccessInspectTarget | null;
   speedMode: SpeedMode;
   speedModes: ReactNode;
   themePref: ThemePreference;
@@ -104,6 +105,7 @@ interface ActiveModuleViewProps {
   onCloseSettingsSection: () => void;
   onOpenDevicePolicy: (mac: string) => void;
   onOpenTimeline: (mac?: string) => void;
+  onOpenNetworkAccess: (inspect?: NetworkAccessInspectTarget) => void;
   onSetFlowInitialQuery: (q: string) => void;
   onMobileConsoleNav: (dest: ConsoleDestination) => void;
   onSpeedRunningChange: (running: boolean) => void;
@@ -114,6 +116,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
   route,
   liveActive,
   flowInitialQuery,
+  networkAccessInspect,
   speedMode,
   speedModes,
   themePref,
@@ -126,6 +129,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
   onCloseSettingsSection,
   onOpenDevicePolicy,
   onOpenTimeline,
+  onOpenNetworkAccess,
   onSetFlowInitialQuery,
   onMobileConsoleNav,
   onSpeedRunningChange,
@@ -150,14 +154,17 @@ const ActiveModuleView = memo(function ActiveModuleView({
           onOpenDocker={() => onSelectModule("docker")}
           onOpenDrive={() => onSelectModule("drive")}
           onOpenEvents={() => onOpenTimeline()}
+          onOpenNetworkAccess={onOpenNetworkAccess}
         />
       );
     case "topology":
       return (
         <TopologyV5
           subTab={route.tab as TopologySubTab}
+          initialInspect={networkAccessInspect}
           onSubTabChange={(t) => onSelectTab(t)}
           onSelectClient={onOpenClient}
+          onOpenProxy={() => onSelectModule("proxy")}
           onOpenHardware={() => onSelectModule("hardware", "ports")}
         />
       );
@@ -248,6 +255,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
           subTab={resolvePolicyTab(route.tab as PolicySubTab, capabilities)}
           initialMac={route.policyMac}
           onSubTabChange={(t) => onSelectTab(t)}
+          onOpenNetworkAccess={onOpenNetworkAccess}
         />
       );
     case "console":
@@ -270,6 +278,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
           section={route.tab as SettingKey | "main"}
           onSelectSection={onSelectTab}
           onCloseSection={onCloseSettingsSection}
+          onOpenNetworkAccess={onOpenNetworkAccess}
           live={liveActive}
           themePref={themePref}
           onChangeThemePref={onChangeThemePref}
@@ -286,6 +295,7 @@ export function App() {
   const { liveReady, liveOffline, live, pausedForSpeed, freshness } = useTelemetryControl();
   const capabilities = useCapabilities();
   const [flowInitialQuery, setFlowInitialQuery] = useState("");
+  const [networkAccessInspect, setNetworkAccessInspect] = useState<NetworkAccessInspectTarget | null>(null);
 
   const activeModule = route.module;
   const { themePref, setThemePref, dark, toggleTheme } = useTheme();
@@ -344,6 +354,14 @@ export function App() {
       return true;
     },
     [openClient],
+  );
+
+  const openNetworkAccess = useCallback(
+    (inspect?: NetworkAccessInspectTarget) => {
+      setNetworkAccessInspect(inspect ?? null);
+      selectModule("topology", "access");
+    },
+    [selectModule],
   );
 
   const handleSpeedRunningChange = useCallback((running: boolean) => {
@@ -476,6 +494,7 @@ export function App() {
                     route={route}
                     liveActive={liveActive}
                     flowInitialQuery={flowInitialQuery}
+                    networkAccessInspect={networkAccessInspect}
                     speedMode={speedMode}
                     speedModes={speedModes}
                     themePref={themePref}
@@ -488,6 +507,7 @@ export function App() {
                     onCloseSettingsSection={closeSettingsSection}
                     onOpenDevicePolicy={openDevicePolicy}
                     onOpenTimeline={openTimeline}
+                    onOpenNetworkAccess={openNetworkAccess}
                     onSetFlowInitialQuery={setFlowInitialQuery}
                     onMobileConsoleNav={handleMobileConsoleNav}
                     onSpeedRunningChange={handleSpeedRunningChange}

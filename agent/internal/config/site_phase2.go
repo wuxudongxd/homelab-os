@@ -45,16 +45,27 @@ type SpecialTopoNodeConfig struct {
 
 // GatewaySecurityConfig configures read-only gateway TLS, SSO, Split DNS, and alert thresholds.
 type GatewaySecurityConfig struct {
-	CaddyCertDir      string `json:"caddyCertDir,omitempty"`
-	AutheliaContainer string `json:"autheliaContainer,omitempty"`
-	DNSContainer      string `json:"dnsContainer,omitempty"`
-	SplitDNSDomain    string `json:"splitDnsDomain,omitempty"`
-	SplitDNSTarget    string `json:"splitDnsTarget,omitempty"`
-	CronicleDataDir   string `json:"cronicleDataDir,omitempty"`
-	HAWebURL          string `json:"haWebUrl,omitempty"`
-	LowBatteryPct     int    `json:"lowBatteryPct,omitempty"` // default 20
-	DiskWarnPct       int    `json:"diskWarnPct,omitempty"`   // default 80
-	CertWarnDays      int    `json:"certWarnDays,omitempty"`  // default 21
+	CaddyCertDir       string            `json:"caddyCertDir,omitempty"`
+	CaddyfilePath      string            `json:"caddyfilePath,omitempty"`
+	AutheliaContainer  string            `json:"autheliaContainer,omitempty"`
+	DNSContainer       string            `json:"dnsContainer,omitempty"`
+	SplitDNSDomain     string            `json:"splitDnsDomain,omitempty"`
+	SplitDNSTarget     string            `json:"splitDnsTarget,omitempty"`
+	PublicDNSProvider  string            `json:"publicDnsProvider,omitempty"`
+	PublicDNSDomain    string            `json:"publicDnsDomain,omitempty"`
+	PublicDNSTarget    string            `json:"publicDnsTarget,omitempty"`
+	RelayContainer     string            `json:"relayContainer,omitempty"`
+	DerpRegionNames    map[string]string `json:"derpRegionNames,omitempty"`
+	DerpPeerNames      []string          `json:"derpPeerNames,omitempty"`
+	SubnetRouting      bool              `json:"subnetRouting,omitempty"`
+	PublicExposedPorts int               `json:"publicExposedPorts,omitempty"`
+	TailnetLock        bool              `json:"tailnetLock,omitempty"`
+	GatewayModeLabel   string            `json:"gatewayModeLabel,omitempty"`
+	CronicleDataDir    string            `json:"cronicleDataDir,omitempty"`
+	HAWebURL           string            `json:"haWebUrl,omitempty"`
+	LowBatteryPct      int               `json:"lowBatteryPct,omitempty"` // default 20
+	DiskWarnPct        int               `json:"diskWarnPct,omitempty"`   // default 80
+	CertWarnDays       int               `json:"certWarnDays,omitempty"`  // default 21
 }
 
 var validSpatialKinds = map[string]bool{
@@ -145,12 +156,50 @@ func (s *SiteConfig) normalizePhase2() {
 
 	gs := &s.GatewaySecurity
 	gs.CaddyCertDir = strings.TrimSpace(gs.CaddyCertDir)
+	gs.CaddyfilePath = strings.TrimSpace(gs.CaddyfilePath)
 	gs.AutheliaContainer = strings.TrimSpace(gs.AutheliaContainer)
 	gs.DNSContainer = strings.TrimSpace(gs.DNSContainer)
 	gs.SplitDNSDomain = strings.TrimSpace(gs.SplitDNSDomain)
 	gs.SplitDNSTarget = strings.TrimSpace(gs.SplitDNSTarget)
+	gs.PublicDNSProvider = strings.TrimSpace(gs.PublicDNSProvider)
+	gs.PublicDNSDomain = strings.TrimSpace(gs.PublicDNSDomain)
+	gs.PublicDNSTarget = strings.TrimSpace(gs.PublicDNSTarget)
+	gs.RelayContainer = strings.TrimSpace(gs.RelayContainer)
+	gs.GatewayModeLabel = strings.TrimSpace(gs.GatewayModeLabel)
 	gs.CronicleDataDir = strings.TrimSpace(gs.CronicleDataDir)
 	gs.HAWebURL = sanitizeWebURL(gs.HAWebURL)
+	if gs.PublicExposedPorts < 0 {
+		gs.PublicExposedPorts = 0
+	}
+	if len(gs.DerpRegionNames) > 0 {
+		cleaned := make(map[string]string, len(gs.DerpRegionNames))
+		for k, v := range gs.DerpRegionNames {
+			kk := strings.TrimSpace(k)
+			vv := strings.TrimSpace(v)
+			if kk != "" && vv != "" {
+				cleaned[kk] = vv
+			}
+		}
+		if len(cleaned) > 0 {
+			gs.DerpRegionNames = cleaned
+		} else {
+			gs.DerpRegionNames = nil
+		}
+	}
+	if len(gs.DerpPeerNames) > 0 {
+		seen := make(map[string]bool, len(gs.DerpPeerNames))
+		cleaned := make([]string, 0, len(gs.DerpPeerNames))
+		for _, p := range gs.DerpPeerNames {
+			t := strings.TrimSpace(p)
+			low := strings.ToLower(t)
+			if t == "" || seen[low] {
+				continue
+			}
+			seen[low] = true
+			cleaned = append(cleaned, t)
+		}
+		gs.DerpPeerNames = cleaned
+	}
 	if gs.LowBatteryPct < 0 || gs.LowBatteryPct > 99 {
 		gs.LowBatteryPct = 0
 	}
@@ -184,6 +233,35 @@ func (s *SiteConfig) EffectiveCertWarnDays() int {
 		return s.GatewaySecurity.CertWarnDays
 	}
 	return DefaultCertWarnDays
+}
+
+// EffectiveCaddyfilePath returns gatewaySecurity.caddyfilePath if configured,
+// falling back to the top-level site.caddyfilePath.
+func (s *SiteConfig) EffectiveCaddyfilePath() string {
+	if s == nil {
+		return ""
+	}
+	if p := strings.TrimSpace(s.GatewaySecurity.CaddyfilePath); p != "" {
+		return p
+	}
+	return strings.TrimSpace(s.CaddyfilePath)
+}
+
+// IsDerpPeerName reports whether host matches a configured DERP relay peer name (case-insensitive).
+func (s *SiteConfig) IsDerpPeerName(host string) bool {
+	if s == nil || len(s.GatewaySecurity.DerpPeerNames) == 0 {
+		return false
+	}
+	h := strings.TrimSpace(host)
+	if h == "" {
+		return false
+	}
+	for _, p := range s.GatewaySecurity.DerpPeerNames {
+		if strings.EqualFold(p, h) {
+			return true
+		}
+	}
+	return false
 }
 
 // EffectiveHARecorderDBPath resolves the read-only Home Assistant SQLite recorder DB path from site config,

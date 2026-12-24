@@ -456,7 +456,7 @@ func TestSetDeviceWANAccessAndControlBackend(t *testing.T) {
 
 func TestWANTrafficRing24hAndRebootReset(t *testing.T) {
 	ring := NewWANTrafficRing()
-	t0 := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	t0 := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
 
 	// Baseline observation must not emit historic uptime bytes.
 	ring.Observe(t0, 10000, 5000)

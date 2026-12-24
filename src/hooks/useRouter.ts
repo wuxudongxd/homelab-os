@@ -5,9 +5,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { safeLocalGet, safeLocalSet, safeSessionGet, safeSessionSet } from "../lib/storage";
+import { safeLocalGet, safeLocalSet, safeSessionGet, safeSessionSet } from "../lib/storage.ts";
 import type { V5Module } from "../components/v5/UniFiShell";
-import type { TopologySubTab } from "../components/v5/TopologyV5";
 import type { ClientsSubTab } from "../components/v5/ClientsV5";
 import type { HardwareSubTab } from "../components/v5/HardwareRadioV5";
 import type { ProxySubTab } from "../components/v5/ProxyV5";
@@ -56,7 +55,7 @@ const DEFAULT_TABS: Record<V5Module, string> = {
 
 const VALID_TABS: Record<V5Module, readonly string[]> = {
   overview: ["dashboard"],
-  topology: ["flow", "floorplan"] satisfies readonly TopologySubTab[],
+  topology: ["flow", "access", "floorplan"] as const,
   clients: ["list", "bluetooth"] satisfies readonly ClientsSubTab[],
   hardware: ["ports", "radio"] satisfies readonly HardwareSubTab[],
   timeline: ["main"],

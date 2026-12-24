@@ -2,8 +2,9 @@ import { tr, trServer } from "../../i18n/index.ts";
 import React, { useEffect, useState } from "react";
 import { useDeferPageUpdate } from "../../engine/pageUpdate.ts";
 import { IconArrowUpRight as ArrowUpRight, IconRefresh as RefreshCw } from "../../components/v5/KubaiIcons";
-import type { NetworkSnapshot } from "../../types/network";
+import type { NetworkAccessInspectTarget, NetworkAccessPayload, NetworkSnapshot } from "../../types/network";
 import type { ThemePreference } from "../../utils/theme";
+import { fetchNetworkAccess } from "../../engine/api/phase2Api";
 import { fetchZoneFirewall, type ZoneFirewallRule } from "../../engine/policy6Api";
 import {
   displayProtoPort,
@@ -44,7 +45,7 @@ interface SettingsSectionBodyProps {
   onSelectSection: (key: SettingKey) => void;
   portForwardSlot: React.ReactNode;
   crontabSlot: React.ReactNode;
-  gatewaySecuritySlot?: React.ReactNode;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
   systemBackupSlot: React.ReactNode;
   systemMaintenanceSlot: React.ReactNode;
 }
@@ -227,6 +228,138 @@ function FirewallZoneSection({
   );
 }
 
+function SettingsVpnSection({
+  snap,
+  fnos,
+  onOpenNetworkAccess,
+}: {
+  snap: NetworkSnapshot;
+  fnos: boolean;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
+}) {
+  const [access, setAccess] = useState<NetworkAccessPayload | null>(null);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    void fetchNetworkAccess(ctl.signal).then((res) => {
+      if (res && !ctl.signal.aborted) setAccess(res);
+    });
+    return () => ctl.abort();
+  }, []);
+
+  const gatewayOnly = fnos || Boolean(access && !access.architecture.subnetRouting);
+  const online = access ? access.tailscale.online : snap.tailscale.online;
+  const directPeers = access ? access.tailscale.directPeers : snap.tailscale.directPeers;
+  const relayPeers = access ? access.tailscale.relayPeers : snap.tailscale.relayPeers;
+
+  if (!gatewayOnly) {
+    return (
+      <section className="u5-m-card flex flex-col gap-4 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="u5-sec-title">{tr("Tailscale 子网路由")}</span>
+            <span
+              className={`u5-badge ${
+                online
+                  ? "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                  : "bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]"
+              }`}
+            >
+              {online ? tr("在线托管中") : tr("离线")}
+            </span>
+          </div>
+          {onOpenNetworkAccess && (
+            <button
+              type="button"
+              onClick={() => onOpenNetworkAccess("tailscale")}
+              className="u5-btn u5-btn-secondary"
+            >
+              <span>{tr("前往网络与远程")}</span>
+              <ArrowUpRight size={13} />
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 gap-x-8 gap-y-3 py-1 text-[length:var(--u5-fs-sm)] sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-3">
+            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("子网路由宣告")}</span>
+            <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">{snap.tailscale.subnet || "—"}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("Tailscale 版本")}</span>
+            <span className="u5-mono truncate text-right text-[var(--u5-ink)]">{access?.tailscale.version || snap.tailscale.version || "—"}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("直连节点")}</span>
+            <span className="u5-mono whitespace-nowrap text-[var(--u5-ok)]">{tr("{0} 台", directPeers)}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("中继节点")}</span>
+            <span className="u5-mono whitespace-nowrap text-[var(--u5-ink-2)]">{tr("{0} 台", relayPeers)}</span>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const nc = access?.netcheck;
+  const derpName = nc?.preferredDerpName || (access?.tailscale.selfRelay ? access.tailscale.selfRelay.toUpperCase() : "");
+  const derpLatency = typeof nc?.preferredLatencyMs === "number" && nc.preferredLatencyMs > 0 ? Math.round(nc.preferredLatencyMs) : undefined;
+  const derpText = derpName ? (derpLatency !== undefined ? `${derpName} ${derpLatency} ms` : derpName) : "—";
+
+  return (
+    <section className="u5-m-card flex flex-col gap-4 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="u5-sec-title">{tr("Tailscale 远程接入")}</span>
+          <span
+            className={`u5-badge ${
+              online
+                ? "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                : "bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]"
+            }`}
+          >
+            {online ? tr("仅网关接入") : tr("离线")}
+          </span>
+        </div>
+        {onOpenNetworkAccess && (
+          <button
+            type="button"
+            onClick={() => onOpenNetworkAccess("tailscale")}
+            className="u5-btn u5-btn-secondary"
+          >
+            <span>{tr("前往网络与远程")}</span>
+            <ArrowUpRight size={13} />
+          </button>
+        )}
+      </div>
+      <div className="grid grid-cols-1 gap-x-8 gap-y-3 py-1 text-[length:var(--u5-fs-sm)] sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-3">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("接入模式")}</span>
+          <span className="truncate text-right font-medium text-[var(--u5-ink)]">
+            {access?.architecture.gatewayModeLabel || tr("子网路由已关闭")}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">Tailnet IP</span>
+          <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+            {access?.tailscale.ip || "—"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("首选 DERP")}</span>
+          <span className="u5-mono truncate text-right text-[var(--u5-ink)]">{derpText}</span>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("在线对端")}</span>
+          <span className="u5-mono whitespace-nowrap text-[var(--u5-ink)]">
+            {tr("{0} 直连 / {1} 中继", directPeers, relayPeers)}
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function SettingsSectionBody({
   active,
   snap,
@@ -241,7 +374,7 @@ export function SettingsSectionBody({
   onSelectSection,
   portForwardSlot,
   crontabSlot,
-  gatewaySecuritySlot,
+  onOpenNetworkAccess,
   systemBackupSlot,
   systemMaintenanceSlot,
 }: SettingsSectionBodyProps) {
@@ -388,7 +521,21 @@ export function SettingsSectionBody({
     return (
       <div className="flex flex-col gap-6">
         {caps.gatewayExposure && <ExposurePanel />}
-        {gatewaySecuritySlot}
+        {onOpenNetworkAccess && (
+          <section className="u5-m-card flex flex-wrap items-center justify-between gap-3 p-4 lg:!rounded-none lg:!border-0 lg:!border-t lg:!border-[var(--u5-hairline)] lg:!bg-transparent lg:px-0 lg:pb-0 lg:pt-5 lg:!shadow-none">
+            <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
+              {tr("HTTPS 网关与远程访问")}
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenNetworkAccess("gateway")}
+              className="u5-btn u5-btn-secondary"
+            >
+              <span>{tr("前往网络与远程")}</span>
+              <ArrowUpRight size={13} />
+            </button>
+          </section>
+        )}
         <NotifyPanel />
       </div>
     );
@@ -396,41 +543,11 @@ export function SettingsSectionBody({
 
   if (active === "vpn") {
     return (
-      <div className="flex flex-col gap-6">
-        <section className="u5-m-card flex flex-col gap-4 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
-          <div className="flex items-center justify-between">
-            <span className="u5-sec-title">{tr("Tailscale 子网路由")}</span>
-            <span
-              className={`u5-badge ${
-                snap.tailscale.online
-                  ? "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
-                  : "bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]"
-              }`}
-            >
-              {snap.tailscale.online ? tr("在线托管中") : tr("离线")}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-x-8 gap-y-3 py-1 text-[length:var(--u5-fs-sm)] sm:grid-cols-2">
-            <div className="flex items-center justify-between gap-3">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("子网路由宣告")}</span>
-              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">{snap.tailscale.subnet || "—"}</span>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("Tailscale 版本")}</span>
-              <span className="u5-mono truncate text-right text-[var(--u5-ink)]">{snap.tailscale.version || "—"}</span>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("直连节点")}</span>
-              <span className="u5-mono whitespace-nowrap text-[var(--u5-ok)]">{tr("{0} 台", snap.tailscale.directPeers)}</span>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-3)]">{tr("中继节点")}</span>
-              <span className="u5-mono whitespace-nowrap text-[var(--u5-ink-2)]">{tr("{0} 台", snap.tailscale.relayPeers)}</span>
-            </div>
-          </div>
-        </section>
-        {gatewaySecuritySlot}
-      </div>
+      <SettingsVpnSection
+        snap={snap}
+        fnos={fnos}
+        onOpenNetworkAccess={onOpenNetworkAccess}
+      />
     );
   }
 

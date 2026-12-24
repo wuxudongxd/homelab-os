@@ -47,6 +47,7 @@ type gatewaySecurityCache struct {
 type phase2State struct {
 	special specialNodesCache
 	sec     gatewaySecurityCache
+	access  networkAccessCache
 }
 
 type gatewaySecurityTailscale struct {
@@ -163,6 +164,7 @@ func (h phase2Routes) register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/alerts", h.handleAlerts)
 	mux.HandleFunc("/api/v1/gateway/security", h.handleGatewaySecurity)
 	mux.HandleFunc("/api/v1/hardware/history", h.handleHardwareHistory)
+	mux.HandleFunc("/api/v1/network/access", h.handleNetworkAccess)
 }
 
 func (h phase2Routes) handleFloorplanSpatial(w http.ResponseWriter, r *http.Request) {
@@ -219,6 +221,10 @@ func (h phase2Routes) handleGatewaySecurity(w http.ResponseWriter, r *http.Reque
 	a.cache.mu.RLock()
 	ts := a.cache.tailscale
 	a.cache.mu.RUnlock()
+	if len(ts.Peers) > 0 {
+		ts.Peers = append([]model.TailscalePeerInfo(nil), ts.Peers...)
+		dc.ApplyTailscaleSiteHints(&ts, a.siteConfig())
+	}
 	peers := ts.Peers
 	if peers == nil {
 		peers = []model.TailscalePeerInfo{}

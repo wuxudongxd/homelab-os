@@ -21,7 +21,7 @@ func readTailscaleLive() TailscaleTelemetry {
 
 func readTailscaleLiveFor(dockerClient *http.Client, site *config.SiteConfig) TailscaleTelemetry {
 	if site != nil && strings.TrimSpace(site.TailscaleContainer) != "" && dockerClient != nil {
-		if ts, ok := dc.ReadTailscaleViaExec(context.Background(), dockerClient, site.TailscaleContainer); ok {
+		if ts, ok := dc.ReadTailscaleViaExecWithSite(context.Background(), dockerClient, site.TailscaleContainer, site); ok {
 			return ts
 		}
 	}
@@ -31,7 +31,7 @@ func readTailscaleLiveFor(dockerClient *http.Client, site *config.SiteConfig) Ta
 	if err != nil {
 		return TailscaleTelemetry{}
 	}
-	ts, _ := dc.ParseTailscaleStatusJSON(raw)
+	ts, _ := dc.ParseTailscaleStatusJSONWithSite(raw, site)
 	return ts
 }
 

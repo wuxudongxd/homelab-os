@@ -182,7 +182,73 @@ export interface TailscalePeerInfo {
   active?: boolean;
   direct: boolean;
   relay?: string;
+  curAddr?: string;
+  linkType?: "lan-direct" | "wan-direct" | "derp" | "offline";
+  isDerpNode?: boolean;
+  rxBytes?: number;
+  txBytes?: number;
   lastSeen?: string;
+}
+
+export type NetworkAccessInspectTarget = "tailscale" | "derp" | "gateway" | "router" | "mihomo";
+
+export interface TailscaleServeEntry {
+  proto: "tcp" | "https" | "http";
+  listenPort: number;
+  target: string;
+  tailnetOnly: boolean;
+  label?: string;
+}
+
+export interface DerpRegionLatency {
+  id: number;
+  name: string;
+  latencyMs: number;
+  preferred?: boolean;
+  custom?: boolean;
+}
+
+export interface TailscaleNetcheck {
+  available: boolean;
+  udp: boolean;
+  ipv4: boolean;
+  ipv6: boolean;
+  mappingVariesByDestIp?: boolean;
+  natType: "cone" | "symmetric" | "unknown";
+  preferredDerp?: number;
+  preferredDerpName?: string;
+  preferredLatencyMs?: number;
+  publicEndpointMasked?: string;
+  publicEndpoint?: string;
+  regions: DerpRegionLatency[];
+  updatedAt?: number;
+}
+
+export interface CaddyAccessRoute {
+  host: string;
+  label?: string;
+  upstream: string;
+  auth: "sso" | "mixed" | "public" | "tailnet";
+  scope?: string;
+}
+
+export interface NetworkAccessVisitor {
+  via: "lan" | "tailscale" | "local" | "unknown";
+  clientIp?: string;
+  targetHost?: string;
+  user?: string;
+}
+
+export interface NetworkAccessArchitecture {
+  subnetRouting: boolean;
+  publicExposedPorts: number;
+  tailnetLock: boolean;
+  gatewayModeLabel?: string;
+  publicDnsProvider?: string;
+  publicDnsDomain?: string;
+  publicDnsTarget?: string;
+  relayContainer?: string;
+  relayRunning?: boolean;
 }
 
 export type SpatialDeviceKind =
@@ -303,6 +369,36 @@ export interface GatewaySecurityPayload {
     relayPeers: number;
     peers: TailscalePeerInfo[];
   };
+}
+
+export interface NetworkAccessPayload {
+  ok: boolean;
+  updatedAt: number;
+  visitor: NetworkAccessVisitor;
+  architecture: NetworkAccessArchitecture;
+  tailscale: {
+    online: boolean;
+    ip?: string;
+    ipv6?: string;
+    version?: string;
+    selfHostName?: string;
+    selfRelay?: string;
+    magicDnsSuffix?: string;
+    directPeers: number;
+    relayPeers: number;
+    peers: TailscalePeerInfo[];
+    serves: TailscaleServeEntry[];
+  };
+  netcheck: TailscaleNetcheck;
+  caddy: {
+    configured: boolean;
+    running: boolean;
+    totalRoutes: number;
+    routes: CaddyAccessRoute[];
+  };
+  certs: TlsCertInfo[];
+  authelia: Authelia24hSummary;
+  dns: SplitDnsSummary;
 }
 
 export interface HardwareHistoryPoint {

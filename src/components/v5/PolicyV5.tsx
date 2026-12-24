@@ -1,7 +1,13 @@
 import { tr } from "../../i18n/index.ts";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { IconSearch as Search } from "./KubaiIcons";
-import type { ClientDevice, GatewayRouterTelemetry, NetworkSnapshot, PlatformCapabilities } from "../../types/network";
+import { IconArrowUpRight as ArrowUpRight, IconSearch as Search } from "./KubaiIcons";
+import type {
+  ClientDevice,
+  GatewayRouterTelemetry,
+  NetworkAccessInspectTarget,
+  NetworkSnapshot,
+  PlatformCapabilities,
+} from "../../types/network";
 import {
   getVisiblePolicyTabs,
   hasDevicePolicyRules,
@@ -47,6 +53,7 @@ function DevicePauseOnlyTab({
   gatewayRouter,
   selectedMac,
   onSelectMac,
+  onOpenNetworkAccess,
 }: {
   compact: boolean;
   mobilePolicyNav: ReactNode;
@@ -55,6 +62,7 @@ function DevicePauseOnlyTab({
   gatewayRouter?: GatewayRouterTelemetry;
   selectedMac: string;
   onSelectMac: (mac: string) => void;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
 }) {
   const control = useControlStatus();
   const [search, setSearch] = useState("");
@@ -92,9 +100,21 @@ function DevicePauseOnlyTab({
           <span className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
             {tr("主路由端口与暴露摘要")}
           </span>
-          <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-            {gatewayRouter.name || gatewayRouter.model}
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+              {gatewayRouter.name || gatewayRouter.model}
+            </span>
+            {onOpenNetworkAccess && (
+              <button
+                type="button"
+                onClick={() => onOpenNetworkAccess("gateway")}
+                className="inline-flex items-center gap-0.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-blue)] hover:underline"
+              >
+                <span>{tr("网络与远程")}</span>
+                <ArrowUpRight size={12} />
+              </button>
+            )}
+          </div>
         </div>
         <div className="grid grid-cols-3 gap-3 text-[length:var(--u5-fs-sm)]">
           <div className="min-w-0">
@@ -281,9 +301,10 @@ interface PolicyV5Props {
   subTab: PolicySubTab;
   initialMac?: string;
   onSubTabChange: (tab: PolicySubTab) => void;
+  onOpenNetworkAccess?: (inspect?: NetworkAccessInspectTarget) => void;
 }
 
-export function PolicyV5({ snap, subTab, initialMac = "", onSubTabChange }: PolicyV5Props) {
+export function PolicyV5({ snap, subTab, initialMac = "", onSubTabChange, onOpenNetworkAccess }: PolicyV5Props) {
   const storeSlice = useTelemetrySlice(selectPolicySlice, shallowEqual);
   const caps = resolveCapabilities(snap ?? storeSlice);
   const clients = snap ? snap.clients : storeSlice.clients;
@@ -375,6 +396,7 @@ export function PolicyV5({ snap, subTab, initialMac = "", onSubTabChange }: Poli
           gatewayRouter={gatewayRouter}
           selectedMac={selectedMac}
           onSelectMac={setSelectedMac}
+          onOpenNetworkAccess={onOpenNetworkAccess}
         />
       </div>
     );

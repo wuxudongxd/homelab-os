@@ -615,6 +615,8 @@ func (a *Agent) refreshAsyncMetrics() {
 		}
 	}()
 
+	warmNetworkAccessAsync(a, &wg)
+
 	wg.Wait()
 	if a.life.ctx.Err() != nil {
 		return
